@@ -1,0 +1,46 @@
+  █ THRESHOLDS
+
+    api1_requests
+    ✓ 'count>0' count=3380
+
+    api2_requests
+    ✓ 'count>0' count=3379
+
+    checks
+    ✓ 'rate==1' rate=100.00%
+
+    http_req_duration
+    ✓ 'p(95)<500' p(95)=5.07ms
+
+    http_req_failed
+    ✓ 'rate<0.01' rate=0.00%
+
+
+  █ TOTAL RESULTS
+
+    checks_total.......: 13518   449.943977/s
+    checks_succeeded...: 100.00% 13518 out of 13518
+    checks_failed......: 0.00%   0 out of 13518
+
+    ✓ hello world
+    ✓ known backend
+
+    CUSTOM
+    api1_requests..................: 3380   112.502637/s
+    api2_requests..................: 3379   112.469352/s
+
+    HTTP
+    http_req_duration..............: avg=2.2ms   min=342µs   med=1.66ms  max=48.42ms p(90)=3.92ms  p(95)=5.07ms
+      { expected_response:true }...: avg=2.2ms   min=342µs   med=1.66ms  max=48.42ms p(90)=3.92ms  p(95)=5.07ms
+    http_req_failed................: 0.00%  0 out of 6759
+    http_reqs......................: 6759   224.971988/s
+
+    EXECUTION
+    iteration_duration.............: avg=53.31ms min=50.42ms med=52.82ms max=98.88ms p(90)=55.38ms p(95)=56.7ms
+    iterations.....................: 6759   224.971988/s
+    vus............................: 12     min=12        max=12
+    vus_max........................: 12     min=12        max=12
+
+    NETWORK
+    data_received..................: 1.1 MB 38 kB/s
+    data_sent......................: 460 kB 15 kB/s

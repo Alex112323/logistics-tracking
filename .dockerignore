@@ -1,0 +1,8 @@
+**
+!common/
+!common/requirements.txt
+!common/*.py
+!*-service/
+!*-service/requirements.txt
+!*-service/app/
+!*-service/app/*.py

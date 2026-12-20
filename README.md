@@ -1,85 +1,211 @@
-## Параметры обслуживания (SLO, MTBF, MTTR)
+# Logistics Tracking
 
-### Целевой уровень доступности (SLO)
+Курьер создаёт отправление и обновляет статус доставки. Клиент видит историю своих посылок и получает уведомления. Администратор выдаёт и отзывает права. У каждого изменения есть след в БД, в очереди сообщений и в журналах системы.
 
-**SLO: 99.9%**  — не более **43 минут недоступности в месяц**.
+## С чего начать
 
-Обоснование: кластер спроектирован с автоматическим failover (Patroni + HAProxy + RabbitMQ quorum queues), что даёт MTTR в пределах 1 минуты при одиночном
-отказе ноды. SLO 99.9% оставляет запас на плановое обслуживание и ручные
-действия при сложных сбоях. 99.99% (4 минуты в месяц) было бы нереалистично
-для проекта без круглосуточного дежурства.
+| Задача | Что открыть |
+|---|---|
+| Пройти весь сценарий в терминале | [Готовые команды curl](docs/curl.md) от регистрации до выхода |
+| Понять код | [Разбор проекта по файлам](docs/guide.md) ведёт одну посылку от кнопки в браузере до обработчика RabbitMQ |
+| Подготовиться к защите | [Команды, ожидаемый вывод и ответы на вопросы](docs/defense.md) |
+| Посмотреть результаты | [Протокол испытаний](docs/results.md) и отчёты k6 |
+| Обслуживать стенд | [Инструкция оператора](docs/operations.md) с параметрами обслуживания, восстановлением, TLS и оповещениями |
 
-### MTBF (Mean Time Between Failures)
+## Содержание
 
-**MTBF: 180 часов (7 дней)** — один сбой в неделю.
+- [С чего начать](#с-чего-начать)
+- [Возможности](#возможности)
+- [Архитектура](#архитектура)
+- [Технологический стек](#технологический-стек)
+- [Структура проекта](#структура-проекта)
+- [Запуск](#запуск)
+- [API](#api)
+- [Основные архитектурные решения](#основные-архитектурные-решения)
+- [Проверка инфраструктуры](#проверка-инфраструктуры)
+- [Ограничения и дальнейшее развитие](#ограничения-и-дальнейшее-развитие)
 
-Обоснование: одиночный отказ ноды (Patroni, RabbitMQ, etcd) не приводит к
-сбою сервиса — failover автоматический. Сбоем считается ситуация, когда
-сервис недоступен для клиента (все ноды Postgres или RabbitMQ недоступны,
-или сеть между компонентами нарушена). Для учебного проекта заложен один
-такой сбой в месяц.
+## Возможности
 
-### MTTR (Mean Time To Repair)
+- Регистрация клиентов и курьеров. Администратор управляет ролями и блокировкой.
+- Вход по JWT, обновление токенов, немедленный отзыв сессии.
+- Личный список уведомлений с отметкой о прочтении.
+- Разграничение доступа на основе ролей.
+- Создание и обновление информации об отправлениях.
+- Отслеживание статусов доставки.
+- Кэширование информации о статусах отправлений в Redis.
+- Асинхронная публикация событий через RabbitMQ.
+- Использование Transactional Outbox для согласованной записи бизнес-данных и событий.
+- Репликация PostgreSQL и автоматическое управление кластером через Patroni.
+- Изоляция компонентов посредством отдельных Docker-сетей.
 
-**MTTR: 5 минут**.
+## Архитектура
 
-Обоснование:
-- Patroni выбирает нового лидера за `ttl + loop_wait` = 30 + 10 = **40 секунд**.
-- HAProxy переключает трафик за **3–5 секунд** (интервал healthcheck).
-- RabbitMQ Raft выбирает нового лидера очереди за **5–10 секунд**.
-- Автоматическое восстановление — **до 1 минуты**.
-- MTTR 5 минут включает обнаружение алерта, проверку `patronictl list` и
-  подтверждение, что failover прошёл. Ручное вмешательство требуется только
-  при отказе большинства нод (кворум потерян).
+### Как разделены обязанности
 
-### Расчёт доступности
+Приложение состоит из отдельного Frontend на Nginx и трёх бизнес-сервисов на FastAPI. Каждый бизнес-сервис владеет своей базой и проверяет права пользователя. Внешний клиент обращается к одному API Gateway. Роль шлюза разделена между OpenResty, который принимает TLS и применяет WAF, и HAProxy, который выбирает нужный сервис по пути и готовую реплику внутри него.
 
-Availability = MTBF / (MTBF + MTTR) = 180 / (180 + 5/60) ≈ 99.95%
+```text
+Клиент → HTTPS :8443 → OpenResty → HAProxy :8080
+                                     ├─ /ui, /ui/* → Frontend (Nginx) → HTML, CSS, JS
+                                     ├─ /auth/*, /users/*, /admin/* → Auth × 2 → auth_db
+                                     ├─ /shipments/*, / → Shipment × 2 → shipment_db + Redis
+                                     └─ /notifications* → Notification × 2 → notification_db
 
-Заявленный SLO 99.9% ниже расчётного — это осознанный запас на плановое
-обслуживание и сложные сбои.
+Shipment и Notification → закрытый HAProxy :8081 → Auth → проверка текущей сессии
 
-### Команды
-#### Регистрация и логин
-```bash
-curl -X POST localhost:8000/users/register -H 'Content-Type: application/json' -d '{"username":"alice","password":"pass123","role":"client"}'
-curl -X POST localhost:8000/users/register -H 'Content-Type: application/json' -d '{"username":"courier1","password":"pass123","role":"courier"}'
+shipment_db.outbox → Dispatcher → RabbitMQ → Worker → notification_db.notifications
 
-ADMIN_TOKEN=$(curl -s -X POST localhost:8000/token -d 'username=admin&password=admin123' | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
-curl -X POST localhost:8000/admin/approve/courier1 -H "Authorization: Bearer $ADMIN_TOKEN"
-
-COURIER_TOKEN=$(curl -s -X POST localhost:8000/token -d 'username=courier1&password=pass123' | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+Prometheus → Grafana                     Fluent Bit → Logstash → Elasticsearch → Kibana
+           → Alertmanager → notifier
 ```
-#### Запись в БД + outbox
-```bash
-curl -X POST localhost:8000/shipments/TRK1 -H "Authorization: Bearer $COURIER_TOKEN" -H 'Content-Type: application/json' -d '{"status":"created","client_id":"alice"}'
-docker compose exec patroni1 psql -U postgres -d logistics -c "SELECT id, event_type, published FROM outbox ORDER BY id DESC LIMIT 1;"
-```
-#### Publish/consume через Outbox
-```bash
-docker compose logs outbox-dispatcher | tail -3
-docker compose logs event-worker | tail -3
+
+| Сервис | Владеет данными | Граница ответственности |
+|---|---|---|
+| [Frontend](frontend-service/index.html) | Статические файлы | Nginx отдаёт страницу, стили и JavaScript. Браузер обращается к API через тот же шлюз |
+| [Auth](auth-service/app/main.py) | `users`, `sessions`, `refresh_tokens` | Регистрация, RBAC, выдача и отзыв токенов. Только Auth получает закрытый ключ |
+| [Shipment](shipment-service/app/main.py) | `shipments`, `status_history`, `outbox` | Статусы, владелец, история и кэш. [Dispatcher](outbox-dispatcher/dispatcher/main.py) публикует сохранённые события |
+| [Notification](notification-service/app/main.py) | `processed_events`, `notifications` | [Worker](notification-service/worker/main.py) обрабатывает события. API показывает клиенту его уведомления и меняет `read_at` |
+
+Браузер получает страницу на `/ui/`, затем отправляет запросы на тот же адрес `https://localhost:8443`. Например, `POST /auth/token` идёт в Auth, а `GET /shipments/TRK-42` в Shipment. Проверить выбор маршрута можно по заголовку `X-Backend`. Внутренний порт Nginx на хосте не опубликован.
+
+У Dispatcher и Worker свои контейнеры, права PostgreSQL и жизненный цикл. Их можно перезапускать независимо от HTTP API. Имя пользователя служит неизменяемым идентификатором клиента во всех трёх сервисах. Между базами нет внешних ключей и прямых запросов. При передаче `client_id` Shipment проверяет активного клиента через Auth.
+
+### Кластер PostgreSQL
+
+Три логические базы работают в одном кластере Patroni. У каждой свой набор ролей. Лидер и реплики общие, поэтому переключение PostgreSQL затрагивает все три сервиса.
+
+- Три экземпляра PostgreSQL с Patroni.
+- Три узла etcd для хранения состояния кластера и координации выборов.
+- HAProxy для маршрутизации подключений к актуальному Primary.
+
+Patroni отслеживает состояние узлов и управляет переключением Primary при отказе текущего лидера.
+
+HAProxy предоставляет единую точку подключения для приложений, избавляя их от необходимости самостоятельно определять текущий Primary.
+
+### Transactional Outbox
+
+Создание и обновление одной транзакцией меняют `shipments`, записывают историю статусов и событие в `outbox`. При удалении история удаляется каскадно, в outbox сохраняется событие `shipment.deleted`. Ответ `202` гарантирует фиксацию транзакции. Уведомление может появиться чуть позже.
+
+После подтверждения брокером Dispatcher помечает запись как отправленную. Если процесс остановится до отметки, возможна повторная публикация. Worker сохраняет `message_id` и уведомление в одной транзакции. Повторный идентификатор игнорируется.
+
+### Кэш Redis
+
+Redis используется как дополнительный слой хранения для ускорения получения статусов отправлений.
+
+- PostgreSQL выступает основным источником данных.
+- Redis хранит кэшированные статусы.
+- Для ключей задаётся TTL.
+- Значение TTL по умолчанию — 60 секунд. Ревизия из PostgreSQL и атомарное сравнение в Redis не дают запоздалому чтению затереть свежую запись, пока ключ существует.
+
+Кэш не является основным хранилищем бизнес-данных.
+
+### Вход по JWT
+
+`POST /auth/token` выдаёт два значения. Заголовок `Authorization: Bearer <access_token>` передаёт JWT с подписью RS256 на 15 минут. Второе значение — случайный одноразовый `refresh_token`. Сессия живёт максимум 7 суток со входа. При обновлении замените оба токена. Повторное использование старого refresh отзывает сессию. Обычная ротация сохраняет действие уже выданного access до истечения срока или отзыва сессии.
+
+API проверяют подпись, получателя, издателя и время действия JWT. Shipment и Notification запрашивают статус сессии у Auth через закрытый маршрут. Так выход и отзыв прав действуют со следующего запроса. Цена этого решения — дополнительный сетевой вызов. При недоступности обоих Auth защищённые операции возвращают `503`.
+
+## Технологический стек
+
+| Технология | Назначение |
+|---|---|
+| Python | Основной язык разработки |
+| Nginx | Статические файлы пользовательского интерфейса |
+| FastAPI | REST API |
+| PostgreSQL | Реляционная база данных |
+| Patroni | Управление PostgreSQL-кластером |
+| etcd | Координация кластера |
+| HAProxy | Маршрутизация подключений |
+| RabbitMQ | Брокер сообщений |
+| Redis | Кэширование |
+| Docker Compose | Контейнеризация и запуск инфраструктуры |
+| aio-pika | Асинхронная работа с RabbitMQ |
+| asyncpg | Асинхронная работа с PostgreSQL |
+| PyJWT | Работа с JWT |
+
+## Структура проекта
+
+| Каталог | Содержимое |
+|---|---|
+| `frontend-service` | Отдельный образ Nginx, правила доступа, HTML, CSS и JavaScript |
+| `common`, `Dockerfile` | Общая инфраструктура FastAPI и сборка трёх отдельных образов |
+| `auth-service/app` | Пароли, роли и сессии |
+| `shipment-service/app`, `outbox-dispatcher` | Отправления, Redis и публикация событий |
+| `notification-service/app`, `notification-service/worker` | Работа с ящиком клиента и получение событий |
+| `db`, `patroni`, `rabbitmq` | Схема, роли БД, резервные копии, параметры кластеров |
+| `waf`, `haproxy` | TLS, WAF, iptables и балансировка |
+| `k8s`, `scripts` | StatefulSet, сбор логов подов, запуск и переключение режимов |
+| `ops` | Prometheus, экспортёры, Grafana, ELK, Alertmanager, webhook |
+| `tests`, `docs` | Проверки, сценарий k6 и результаты |
+
+## Запуск
+
+**При переходе с работающего старого `logistics-exam` с одной базой `logistics`** один раз выполните `make upgrade` перед `make pods`. Процедура [переноса](docs/operations.md#upgrade) останавливает прежние процессы на время переключения. Для новой установки и повторных запусков используйте команды ниже.
+
+Нужны Docker с Linux-контейнерами и Compose v2, Make, Python 3, OpenSSL 3, curl. Для полного варианта нужны также Minikube и kubectl. Проверено на Docker Desktop с 10 CPU и 16 ГБ памяти, Compose 2.30.3, Minikube 1.36 и Kubernetes 1.33.1. Выделите свободные подсети `172.29.80.0/24` … `172.29.87.0/24`. Для первого запуска нужен доступ к реестрам образов, Debian и PyPI.
+
+```sh
+make exam
+curl --cacert .exam/ca/ca.crt https://localhost:8443/
+make test
+make load
+make load-shipments
 ```
 
-#### отказоустойчивая СУБД (Patroni)
-```bash
-docker compose exec patroni1 patronictl -c /etc/patroni/patroni.yml list
-docker compose stop patroni1
-sleep 35
-docker compose exec patroni2 patronictl -c /etc/patroni/patroni.yml list
-curl -X POST localhost:8000/shipments/TRK2 -H "Authorization: Bearer $COURIER_TOKEN" -H 'Content-Type: application/json' -d '{"status":"in_transit","client_id":"alice"}'
-docker compose start patroni1
-sleep 20
-docker compose exec patroni2 patronictl -c /etc/patroni/patroni.yml list
-```
-#### отказоустойчивый брокер (RabbitMQ)
-```bash
-docker compose exec rabbitmq2 rabbitmqctl cluster_status
-docker compose exec rabbitmq2 rabbitmq-queues quorum_status events.raw
-docker compose stop rabbitmq3
-sleep 10
-docker compose exec rabbitmq1 rabbitmq-queues quorum_status events.raw
-curl -X POST localhost:8000/shipments/TRK3 -H "Authorization: Bearer $COURIER_TOKEN" -H 'Content-Type: application/json' -d '{"status":"created","client_id":"alice"}'
-docker compose logs event-worker | tail -3
-docker compose start rabbitmq3
-```
+Команда `make up` поднимает Compose. В Compose у каждого API две реплики. `make exam` после запуска контейнеров выполняет `make pods`, переводит HAProxy и сбор метрик Shipment на два пода и проверяет мониторинг. Режим сохраняется в `.exam/targets`. Команда `make containers` возвращает трафик на контейнеры, `make stop-pods` также останавливает отдельный профиль. Переключение пересоздаёт общий HAProxy и кратковременно прерывает соединения.
+
+Если три базы уже созданы, для подключения Frontend достаточно `make exam`. В дальнейшем `make frontend` пересобирает и запускает только интерфейс на работающем стенде. Проверить доступ через шлюз можно командой `curl --cacert .exam/ca/ca.crt -I https://localhost:8443/ui/`. Ожидается `200` и `X-Backend: frontend`.
+
+- [Веб-интерфейс](https://localhost:8443/ui/) и Swagger UI для [Auth](https://localhost:8443/auth/docs), [Shipment](https://localhost:8443/docs) и [Notification](https://localhost:8443/notifications/docs) доступны через WAF. Лимит составляет 10 запросов в скользящем окне 60 секунд по IP. Первая загрузка интерфейса использует три запроса.
+- [Grafana](https://localhost:3000/d/logistics) и [Kibana Discover](https://localhost:5601/app/discover) работают через отдельный локальный TLS-вход. Логин `admin`, пароль `OPS_PASSWORD` из `.exam/env`. Для администратора приложения используется `ADMIN_PASSWORD`.
+- Для браузера нужен доверенный локальный CA из `.exam/ca/ca.crt`. Устанавливайте его только в тестовый профиль. Закрытый ключ CA в контейнеры не передаётся.
+- `make status` показывает состояние сервисов и кворумов. `make down` останавливает учебный стенд и сохраняет тома. Для ручных команд используйте `./scripts/compose` вместо вызова Compose с прежним окружением.
+
+**Существующая установка.** Стенд использует отдельное имя `logistics-exam`, файл `.exam/env`, профиль Minikube и kubeconfig в `.exam/`. Секреты генерируются при первом запуске. Они нужны и после перезапуска, храните их вместе с защищённой копией настроек. Старая установка `logistics-tracking`, её `.env` и данные автоматически не переносятся. Раньше именованный том монтировался в `data-parent`, а PostgreSQL записывал данные в `data`. Перед заменой старых контейнеров сохраните и проверьте логический дамп действующей БД. Старые опубликованные порты останутся доступны, пока старая установка работает.
+
+## API
+
+| Метод и путь | Доступ | Результат |
+|---|---|---|
+| `GET /ui/` | Разрешённые IP | Страница входа и регистрации, кабинет по роли пользователя |
+| `GET /` | Все разрешённые IP | `{"message":"Hello, world!"}` |
+| `POST /auth/register` или `/users/register` | Публичный | JSON с `username`, `password` (8–128 символов) и `role` (`client` или `courier`) |
+| `POST /auth/token` или `/token` | Активная учётная запись | Форма `username`, `password`. Возвращает пару токенов |
+| `POST /auth/refresh` | Действующий refresh | JSON с `refresh_token`. Возвращает новую пару |
+| `POST /auth/logout` | Bearer | Отзыв текущей сессии, `204`. Для WAF передайте JSON `{}` |
+| `GET /users/me` | Bearer | Логин и роль |
+| `POST /admin/approve/{username}` | admin | Активирует учётную запись курьера |
+| `PUT /admin/users/{username}/access` | admin | Меняет роль и активность, например `{"role":"courier","is_active":true}`. Менять свои права нельзя |
+| `POST /shipments/{tracking_no}` | courier | Создаёт или изменяет статус, возвращает 202. При создании нужен логин клиента, например `{"status":"created","client_id":"alice"}` |
+| `GET /shipments/{tracking_no}` | client | Только своё отправление, поле `source` показывает `cache` или `db` |
+| `GET /shipments/{tracking_no}/history` | client | Статусы своей посылки в порядке возрастания версии |
+| `GET /notifications` | client | Свои уведомления, параметры `limit` и `before` для следующих страниц |
+| `PATCH /notifications/{id}/read` | client | Отмечает своё уведомление прочитанным, повтор сохраняет время |
+| `DELETE /shipments/{tracking_no}` | courier | Удаляет запись, публикует событие и оставляет в кэше маркер удаления |
+
+Клиент активируется сразу, курьер ждёт одобрения. Создание администратора через публичную регистрацию запрещено. В интерфейсе войдите как администратор, укажите логин зарегистрированного пользователя, выберите роль и сохраните права. Для изменения существующей посылки достаточно статуса. Смена владельца возвращает 409. Доступные статусы перечислены в OpenAPI.
+
+## Основные архитектурные решения
+
+- API пишет в PostgreSQL через HAProxy. Таблицы бизнес-данных и outbox принадлежат одному сервису. Процесс dispatcher имеет отдельные права на чтение событий и отметку о публикации.
+- После commit API пытается обновить Redis и разрешает немедленную отправку события. При аварии между этими шагами dispatcher увидит запись через 5 секунд. При недоступности Redis чтение идёт в БД. Проверка роли выполняется отдельно, в том числе при попадании в кэш.
+- Dispatcher использует `FOR UPDATE SKIP LOCKED`, постоянные сообщения, mandatory routing и publisher confirms. Очередь `events.raw` объявляется до первой отправки. Worker подтверждает сообщение после фиксации уведомления в PostgreSQL. Доставка как минимум однократная, `message_id` соответствует ID outbox. Дедупликацию обеспечивает первичный ключ `processed_events`.
+- В Kubernetes каждому поду соответствует свой внутренний NodePort. HAProxy проверяет `/readyz` и балансирует непосредственно между ними. Стабильные имена StatefulSet нужны для адресации отдельных реплик. Бизнес-состояние в подах не хранится.
+
+## Проверка инфраструктуры
+
+| Требование | Как показать |
+|---|---|
+| Сценарий записи, чтения, RBAC, брокер | `make scenario` создаёт тестовые аккаунты, проверяет 401/403/409, очищает ровно один тестовый ключ и находит события в логе worker |
+| Изоляция данных | `make isolation` проверяет права пяти ролей, размещение закрытого ключа и повторную обработку события |
+| Сегментация и firewall | `make firewall` проверяет разрешения и отказы на TCP, выводит счётчики iptables |
+| ACL, TLS и правила WAF | `make waf` проверяет два исходных IP, подмену заголовков, правила и истечение окна. Занимает около минуты |
+| Балансировка и нагрузка | `make load` проверяет Hello World, `make load-shipments` читает отправление с JWT. Счётчики обеих реплик должны быть положительными |
+| Отказы и восстановление | `make failover` проверяет API, `make patroni` переключает лидера БД, `make redis-failure` и `make broker-failure` проверяют кэш и брокер. Запускать по очереди |
+| Бэкап | `make backup` создаёт копию, `make restore` проверяет восстановление в изолированном PostgreSQL |
+| Технический мониторинг и ИБ | `make monitoring` проверяет дашборд, создаёт представление Kibana и проверяет цели Prometheus. Доставленные уведомления видны через `./scripts/compose logs notifier` |
+
+## Ограничения и дальнейшее развитие
+
+Все экземпляры размещены на одном хосте. Потеря Docker VM, диска или большинства участников кворума требует отдельного восстановления. Frontend, входной прокси, HAProxy, Redis и стек наблюдаемости имеют по одному экземпляру. Compose перезапускает завершившиеся процессы. При сетевом сбое кэш может содержать старую версию до истечения TTL. Внешние подключения используют TLS, внутренние сегменты стенда доверенные. Перед промышленной эксплуатацией нужны независимые площадки, управление секретами, защищённый межсервисный транспорт и вынос копий за пределы хоста.

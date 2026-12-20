@@ -1,338 +1,619 @@
+name: logistics-exam
+
+x-service: &service
+  restart: unless-stopped
+  logging: &logs
+    driver: fluentd
+    options:
+      fluentd-address: "172.29.86.10:24224"
+      fluentd-async: "true"
+      fluentd-buffer-limit: "4096"
+      tag: "logistics.{{.Name}}"
+      labels: com.docker.compose.service
+
+x-etcd: &etcd
+  <<: *service
+  image: quay.io/coreos/etcd:v3.5.0
+  networks: [dcs]
+  healthcheck:
+    test: ["CMD", "etcdctl", "endpoint", "health"]
+    interval: 5s
+    timeout: 4s
+    retries: 20
+
+x-etcd-env: &dcs-env
+  ETCD_DATA_DIR: /etcd-data
+  ETCD_LISTEN_CLIENT_URLS: http://0.0.0.0:2379
+  ETCD_LISTEN_PEER_URLS: http://0.0.0.0:2380
+  ETCD_INITIAL_CLUSTER: etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
+  ETCD_INITIAL_CLUSTER_TOKEN: tracking-etcd
+  ETCD_UNSUPPORTED_ARCH: arm64
+
+x-patroni: &patroni
+  <<: *service
+  build: ./patroni
+  image: logistics-exam-patroni
+  networks: [dcs, pg]
+  depends_on:
+    etcd1: {condition: service_healthy}
+    etcd2: {condition: service_healthy}
+    etcd3: {condition: service_healthy}
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fs http://localhost:8008/health >/dev/null"]
+    interval: 5s
+    timeout: 3s
+    retries: 30
+    start_period: 30s
+  stop_grace_period: 45s
+
+x-patroni-env: &pg-env
+  PATRONI_SUPERUSER_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?run make init}
+  PATRONI_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:?}
+  PATRONI_REWIND_PASSWORD: ${POSTGRES_REWIND_PASSWORD:?}
+
+x-rabbit: &rabbit
+  <<: *service
+  image: rabbitmq:3.13-management-alpine
+  environment:
+    RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?}
+    RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?}
+    RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:?}
+    RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+S 2:2"
+  networks: [mq]
+  healthcheck:
+    test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+    interval: 15s
+    timeout: 8s
+    retries: 15
+    start_period: 20s
+
+x-acl: &acl
+  ACL_ALLOW_CIDRS: ${ACL_ALLOW_CIDRS}
+  ACL_DENY_CIDRS: ${ACL_DENY_CIDRS}
+
+x-api: &api
+  <<: *service
+  volumes: [./.exam/jwt/public.pem:/keys/public.pem:ro]
+  depends_on:
+    migrate: {condition: service_completed_successfully}
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz')"]
+    interval: 10s
+    timeout: 5s
+    retries: 10
+  mem_limit: 384m
+  cpus: 1
+
+x-auth: &auth
+  <<: *api
+  build: {context: ., args: {SERVICE: auth-service}}
+  image: logistics-exam-auth
+  environment:
+    <<: *acl
+    ADMIN_USERNAME: ${ADMIN_USERNAME:?}
+    ADMIN_PASSWORD: ${ADMIN_PASSWORD:?}
+    DATABASE_URL: postgresql://auth_api:${AUTH_DB_PASSWORD:?}@pg-router:5432/auth_db
+  volumes:
+    - ./.exam/jwt/public.pem:/keys/public.pem:ro
+    - ./.exam/jwt/private/key.pem:/keys/private.pem:ro
+
+x-shipment: &shipment
+  <<: *api
+  build: {context: ., args: {SERVICE: shipment-service}}
+  image: logistics-exam-shipment
+  environment:
+    <<: *acl
+    DATABASE_URL: postgresql://shipment_api:${SHIPMENT_DB_PASSWORD:?}@pg-router:5432/shipment_db
+    REDIS_URL: redis://:${REDIS_PASSWORD:?}@tracking-cache:6379/0
+
+x-notification: &notification
+  <<: *api
+  build: {context: ., args: {SERVICE: notification-service}}
+  image: logistics-exam-notification
+  environment:
+    <<: *acl
+    DATABASE_URL: postgresql://notification_api:${NOTIFICATION_DB_PASSWORD:?}@pg-router:5432/notification_db
+
+x-messaging: &messaging
+  RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@mq-router:5672/
+
+x-broker-ready: &broker-ready
+  rabbitmq1: {condition: service_healthy}
+  rabbitmq2: {condition: service_healthy}
+  rabbitmq3: {condition: service_healthy}
+  haproxy: {condition: service_healthy}
+
 services:
-  tracking-service:
-    build: ./tracking-service
-    container_name: tracking-service
+  scenario:
+    image: logistics-exam-shipment
+    profiles: [test]
+    logging: *logs
+    command: ["python", "/test.py"]
+    volumes: [./tests/scenario.py:/test.py:ro]
     environment:
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
-      DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: ${REDIS_URL}
-      RABBITMQ_URL: ${RABBITMQ_URL}
       ADMIN_USERNAME: ${ADMIN_USERNAME}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
-    ports:
-      - "8000:8000"
-    depends_on:
-      haproxy:
-        condition: service_healthy
-      tracking-cache:
-        condition: service_healthy
+      REDIS_URL: redis://:${REDIS_PASSWORD}@tracking-cache:6379/0
+    networks: [edge, cache]
+
+  load:
+    image: grafana/k6:1.2.3
+    profiles: [test]
+    logging: *logs
+    command: ["run", "--quiet", "/load.js"]
+    volumes: [./tests/load.js:/load.js:ro]
+    networks: [edge]
+
+  load-shipments:
+    image: grafana/k6:1.2.3
+    profiles: [test]
+    logging: *logs
+    command: ["run", "--quiet", "/tests/load-shipments.js"]
+    volumes: [./tests:/tests:ro]
+    environment:
+      ADMIN_USERNAME: ${ADMIN_USERNAME}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    networks: [edge]
+
+  waf-test:
+    image: python:3.12-slim
+    profiles: [test]
+    logging: *logs
+    command: ["python", "/test.py", "allow", "--expiry"]
+    volumes: [./tests/waf.py:/test.py:ro, ./.exam/ca/ca.crt:/ca.crt:ro]
     networks:
-      - frontend-net
-      - backend-net
-      - db-net
+      public: {ipv4_address: 172.29.80.98}
+
+  acl-test:
+    image: python:3.12-slim
+    profiles: [test]
+    logging: *logs
+    command: ["python", "/test.py", "deny"]
+    volumes: [./tests/waf.py:/test.py:ro, ./.exam/ca/ca.crt:/ca.crt:ro]
+    networks:
+      public: {ipv4_address: 172.29.80.99}
+
+  prometheus:
+    <<: *service
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/alerts/rules.yml:/etc/prometheus/alerts.yml:ro
+      - ./.exam/targets:/etc/prometheus/targets:ro
+      - prom:/prometheus
+    networks:
+      monitoring: {}
+      api: {ipv4_address: 172.29.85.11}
+      pg: {}
+      dcs: {}
+      mq: {}
+      amqp: {ipv4_address: 172.29.83.11}
+      ingest: {}
+
+  alertmanager:
+    <<: *service
+    image: prom/alertmanager:v0.28.1
+    volumes:
+      - ./ops/alerts/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alerts:/alertmanager
+    networks: [monitoring]
+
+  notifier:
+    <<: *service
+    image: python:3.12-slim
+    command: ["python", "/notifier.py"]
+    volumes: [./ops/alerts/notifier.py:/notifier.py:ro, "history:/history"]
+    networks: [monitoring, logs]
+
+  grafana:
+    <<: *service
+    image: grafana/grafana:12.1.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${OPS_PASSWORD:?}
+      GF_SERVER_ROOT_URL: https://localhost:3000/
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./ops/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    networks: [monitoring, dashboards]
+
+  node-exporter:
+    <<: *service
+    image: prom/node-exporter:v1.9.1
+    pid: host
+    command: ["--path.rootfs=/host", "--path.procfs=/host/proc", "--path.sysfs=/host/sys"]
+    volumes: ["/:/host:ro"]
+    networks: [monitoring]
+
+  nginx-exporter:
+    <<: *service
+    image: nginx/nginx-prometheus-exporter:1.4.2
+    command: ["--nginx.scrape-uri=http://waf:8081/stub_status"]
+    networks: [edge, monitoring]
+
+  frontend-exporter:
+    <<: *service
+    image: nginx/nginx-prometheus-exporter:1.4.2
+    command: ["--nginx.scrape-uri=http://frontend-service:8081/stub_status"]
+    networks:
+      frontend: {ipv4_address: 172.29.87.11}
+      monitoring: {}
+
+  ops-exporter:
+    <<: *service
+    image: nginx/nginx-prometheus-exporter:1.4.2
+    command: ["--nginx.scrape-uri=http://ops-ui:8081/stub_status"]
+    networks: [dashboards, monitoring]
+
+  redis-exporter:
+    <<: *service
+    image: oliver006/redis_exporter:v1.75.0
+    environment:
+      REDIS_ADDR: redis://tracking-cache:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    networks: [monitoring, cache]
+
+  pg-exporter1:
+    <<: *service
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    environment:
+      DATA_SOURCE_NAME: postgresql://metrics:${METRICS_DB_PASSWORD}@patroni1:5432/shipment_db?sslmode=disable
+    networks: [pg]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  pg-exporter2:
+    <<: *service
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    environment:
+      DATA_SOURCE_NAME: postgresql://metrics:${METRICS_DB_PASSWORD}@patroni2:5432/shipment_db?sslmode=disable
+    networks: [pg]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  pg-exporter3:
+    <<: *service
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    environment:
+      DATA_SOURCE_NAME: postgresql://metrics:${METRICS_DB_PASSWORD}@patroni3:5432/shipment_db?sslmode=disable
+    networks: [pg]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  elasticsearch:
+    <<: *service
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.10
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.ml.enabled: "false"
+      CLI_JAVA_OPTS: "-XX:+IgnoreUnrecognizedVMOptions -XX:UseSVE=0"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m -XX:+IgnoreUnrecognizedVMOptions -XX:UseSVE=0"
+    networks: [logs]
+    volumes: [elastic:/usr/share/elasticsearch/data]
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:9200/_cluster/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  logstash:
+    <<: *service
+    image: docker.elastic.co/logstash/logstash:8.17.10
+    environment:
+      CLI_JAVA_OPTS: "-XX:+IgnoreUnrecognizedVMOptions -XX:UseSVE=0"
+      LS_JAVA_OPTS: "-Xms384m -Xmx384m -XX:+IgnoreUnrecognizedVMOptions -XX:UseSVE=0"
+    volumes:
+      - ./ops/logstash/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+      - ./ops/logstash/logstash.yml:/usr/share/logstash/config/logstash.yml:ro
+      - queues:/usr/share/logstash/data
+    networks: [logs, ingest]
+    depends_on:
+      elasticsearch: {condition: service_healthy}
+
+  kibana:
+    <<: *service
+    image: docker.elastic.co/kibana/kibana:8.17.10
+    environment:
+      ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
+      XPACK_SECURITY_ENABLED: "false"
+      TELEMETRY_ENABLED: "false"
+      SERVER_PUBLICBASEURL: https://localhost:5601
+    networks: [logs, dashboards]
+    depends_on:
+      elasticsearch: {condition: service_healthy}
+
+  ops-ui:
+    <<: *service
+    image: openresty/openresty:1.27.1.2-alpine
+    volumes:
+      - ./ops/ui.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ./.exam/tls:/tls:ro
+      - ./.exam/ops.htpasswd:/etc/ops.htpasswd:ro
+    ports: ["127.0.0.1:3000:3000", "127.0.0.1:5601:5601"]
+    networks: [public, dashboards]
+
+  fluent-bit:
+    <<: *service
+    image: fluent/fluent-bit:3.2.10
+    networks:
+      ingest: {ipv4_address: 172.29.86.10}
+    volumes:
+      - ./ops/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+      - buffers:/buffers
+
+  frontend-service:
+    <<: *service
+    build: ./frontend-service
+    environment: *acl
+    networks:
+      frontend: {ipv4_address: 172.29.87.10}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  waf:
+    <<: *service
+    image: openresty/openresty:1.27.1.2-alpine
+    volumes:
+      - ./waf/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ./waf/rules.lua:/etc/waf/rules.lua:ro
+      - ./.exam/tls:/tls:ro
+    ports: ["127.0.0.1:8443:8443"]
+    networks:
+      public: {}
+      edge: {ipv4_address: 172.29.81.10}
+    depends_on:
+      haproxy: {condition: service_healthy}
+
+  haproxy:
+    <<: *service
+    build: ./haproxy
+    env_file: .exam/targets/api.env
+    cap_add: [NET_ADMIN]
+    volumes: [./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro]
+    networks:
+      edge: {}
+      frontend: {ipv4_address: 172.29.87.2}
+      api: {ipv4_address: 172.29.85.2, aliases: [identity-router]}
+      sql: {ipv4_address: 172.29.82.2, aliases: [pg-router]}
+      amqp: {ipv4_address: 172.29.83.2, aliases: [mq-router]}
+      monitoring: {aliases: [proxy-monitor]}
+      pg: {}
+      mq: {}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:8404/metrics"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  auth-service:
+    <<: *auth
+    networks:
+      api: {aliases: [auth1-http], ipv4_address: 172.29.85.33}
+      sql: {}
+  auth-service-2:
+    <<: *auth
+    networks:
+      api: {aliases: [auth2-http], ipv4_address: 172.29.85.34}
+      sql: {}
+
+  notification-service:
+    <<: *notification
+    networks:
+      api: {aliases: [notification1-http], ipv4_address: 172.29.85.35}
+      sql: {}
+  notification-service-2:
+    <<: *notification
+    networks:
+      api: {aliases: [notification2-http], ipv4_address: 172.29.85.36}
+      sql: {}
+
+  shipment-service:
+    <<: *shipment
+    networks:
+      api: {aliases: [api1-http], ipv4_address: 172.29.85.31}
+      sql: {ipv4_address: 172.29.82.31}
+      cache: {}
+  shipment-service-2:
+    <<: *shipment
+    networks:
+      api: {aliases: [api2-http], ipv4_address: 172.29.85.32}
+      sql: {ipv4_address: 172.29.82.32}
+      cache: {}
+
+  tracking-cache:
+    <<: *service
+    image: redis:7-alpine
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?}
+    command: ["sh", "-c", 'exec redis-server --save "" --maxmemory 128mb --maxmemory-policy allkeys-lru --requirepass "$$REDISCLI_AUTH"']
+    networks: [cache]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  outbox-dispatcher:
+    <<: *service
+    build: ./outbox-dispatcher
+    environment:
+      <<: *messaging
+      DATABASE_URL: postgresql://shipment_dispatcher:${DISPATCH_DB_PASSWORD:?}@pg-router:5432/shipment_db
+    depends_on:
+      <<: *broker-ready
+      migrate: {condition: service_completed_successfully}
+    networks:
+      sql: {ipv4_address: 172.29.82.40}
+      amqp: {ipv4_address: 172.29.83.40}
 
   event-worker:
-    build: ./event-worker
-    container_name: event-worker
+    <<: *service
+    build: ./notification-service
     environment:
-      RABBITMQ_URL: ${RABBITMQ_URL}
+      <<: *messaging
+      DATABASE_URL: postgresql://notification_worker:${WORKER_DB_PASSWORD:?}@pg-router:5432/notification_db
     depends_on:
-      haproxy:
-        condition: service_healthy
+      <<: *broker-ready
+      migrate: {condition: service_completed_successfully}
     networks:
-      - backend-net
+      sql: {ipv4_address: 172.29.82.44}
+      amqp: {ipv4_address: 172.29.83.41}
+
+  migrate:
+    restart: "on-failure:5"
+    image: postgres:16-bookworm
+    logging: *logs
+    volumes: [./db:/db:ro]
+    tmpfs: [/tmp]
+    command: ["sh", "/db/migrate.sh"]
+    environment:
+      PGTARGETSESSIONATTRS: read-write
+      PGHOST: pg-router
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_SUPERUSER_PASSWORD}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      SHIPMENT_DB_PASSWORD: ${SHIPMENT_DB_PASSWORD}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD}
+      DISPATCH_DB_PASSWORD: ${DISPATCH_DB_PASSWORD}
+      BACKUP_DB_PASSWORD: ${BACKUP_DB_PASSWORD:?}
+      METRICS_DB_PASSWORD: ${METRICS_DB_PASSWORD:?}
+    depends_on:
+      haproxy: {condition: service_healthy}
+      patroni1: {condition: service_healthy}
+    networks:
+      sql: {ipv4_address: 172.29.82.42}
+
+  backup-scheduler:
+    <<: *service
+    image: postgres:16-bookworm
+    volumes: [./db/backup.sh:/backup.sh:ro, "backups:/backups"]
+    command: ["sh", "/backup.sh"]
+    environment:
+      PGTARGETSESSIONATTRS: read-write
+      PGHOST: pg-router
+      PGUSER: backup
+      PGPASSWORD: ${BACKUP_DB_PASSWORD}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    networks:
+      sql: {ipv4_address: 172.29.82.43}
 
   etcd1:
-    image: quay.io/coreos/etcd:v3.5.0
-    container_name: etcd1
-    command: >
-      etcd --name etcd1
-      --data-dir /etcd-data
-      --listen-client-urls http://0.0.0.0:2379
-      --advertise-client-urls http://etcd1:2379
-      --listen-peer-urls http://0.0.0.0:2380
-      --initial-advertise-peer-urls http://etcd1:2380
-      --initial-cluster etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
-      --initial-cluster-token tracking-etcd
-      --initial-cluster-state new
-    volumes:
-      - etcd1_data:/etcd-data
-    networks:
-      - db-net
-    healthcheck:
-      test: ["CMD", "etcdctl", "endpoint", "health"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-      start_period: 10s
-
-  etcd2:
-    image: quay.io/coreos/etcd:v3.5.0
-    container_name: etcd2
-    command: >
-      etcd --name etcd2
-      --data-dir /etcd-data
-      --listen-client-urls http://0.0.0.0:2379
-      --advertise-client-urls http://etcd2:2379
-      --listen-peer-urls http://0.0.0.0:2380
-      --initial-advertise-peer-urls http://etcd2:2380
-      --initial-cluster etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
-      --initial-cluster-token tracking-etcd
-      --initial-cluster-state new
-    volumes:
-      - etcd2_data:/etcd-data
-    networks:
-      - db-net
-    healthcheck:
-      test: ["CMD", "etcdctl", "endpoint", "health"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-      start_period: 10s
-
-  etcd3:
-    image: quay.io/coreos/etcd:v3.5.0
-    container_name: etcd3
-    command: >
-      etcd --name etcd3
-      --data-dir /etcd-data
-      --listen-client-urls http://0.0.0.0:2379
-      --advertise-client-urls http://etcd3:2379
-      --listen-peer-urls http://0.0.0.0:2380
-      --initial-advertise-peer-urls http://etcd3:2380
-      --initial-cluster etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
-      --initial-cluster-token tracking-etcd
-      --initial-cluster-state new
-    volumes:
-      - etcd3_data:/etcd-data
-    networks:
-      - db-net
-    healthcheck:
-      test: ["CMD", "etcdctl", "endpoint", "health"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-      start_period: 10s
+    <<: *etcd
+    command: ["etcd"]
+    environment:
+      <<: *dcs-env
+      ETCD_NAME: etcd1
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd1:2379
+      ETCD_INITIAL_ADVERTISE_PEER_URLS: http://etcd1:2380
+    volumes: ["etcd1_data:/etcd-data"]
 
   patroni1:
-    build: ./patroni
-    container_name: patroni1
+    <<: *patroni
     environment:
+      <<: *pg-env
       PATRONI_NAME: patroni1
       PATRONI_POSTGRESQL_CONNECT_ADDRESS: patroni1:5432
       PATRONI_RESTAPI_CONNECT_ADDRESS: patroni1:8008
-      PATRONI_SUPERUSER_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD}
-      PATRONI_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD}
-      PATRONI_REWIND_PASSWORD: ${POSTGRES_REWIND_PASSWORD}
     volumes:
-      - patroni1_data:/var/lib/postgresql/data-parent
-      - ./db/init.sql:/init.sql:ro                
-      - ./patroni/init-schema.sh:/init-schema.sh:ro
+      - patroni1_data:/var/lib/postgresql/data
       - ./patroni/patroni.yml:/etc/patroni/patroni.yml:ro
-    depends_on:
-      etcd1:
-        condition: service_healthy
-      etcd2:
-        condition: service_healthy
-      etcd3:
-        condition: service_healthy
-    networks:
-      - db-net
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8008/primary || exit 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 30
-      start_period: 15s
+
+  rabbitmq1:
+    <<: *rabbit
+    hostname: rabbitmq1
+    volumes:
+      - rabbitmq1_data:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+
+  etcd2:
+    <<: *etcd
+    command: ["etcd"]
+    environment:
+      <<: *dcs-env
+      ETCD_NAME: etcd2
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd2:2379
+      ETCD_INITIAL_ADVERTISE_PEER_URLS: http://etcd2:2380
+    volumes: ["etcd2_data:/etcd-data"]
 
   patroni2:
-    build: ./patroni
-    container_name: patroni2
+    <<: *patroni
     environment:
+      <<: *pg-env
       PATRONI_NAME: patroni2
       PATRONI_POSTGRESQL_CONNECT_ADDRESS: patroni2:5432
       PATRONI_RESTAPI_CONNECT_ADDRESS: patroni2:8008
-      PATRONI_SUPERUSER_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD}
-      PATRONI_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD}
-      PATRONI_REWIND_PASSWORD: ${POSTGRES_REWIND_PASSWORD}
     volumes:
-      - patroni2_data:/var/lib/postgresql/data-parent
-      - ./db/init.sql:/init.sql:ro                 
-      - ./patroni/init-schema.sh:/init-schema.sh:ro
-      - ./patroni/patroni.yml:/etc/patroni/patroni.yml:ro  
-    depends_on:
-      patroni1:
-        condition: service_healthy
-    networks:
-      - db-net
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8008/replica || exit 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 30
-      start_period: 30s
+      - patroni2_data:/var/lib/postgresql/data
+      - ./patroni/patroni.yml:/etc/patroni/patroni.yml:ro
+
+  rabbitmq2:
+    <<: *rabbit
+    hostname: rabbitmq2
+    volumes:
+      - rabbitmq2_data:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+
+  etcd3:
+    <<: *etcd
+    command: ["etcd"]
+    environment:
+      <<: *dcs-env
+      ETCD_NAME: etcd3
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd3:2379
+      ETCD_INITIAL_ADVERTISE_PEER_URLS: http://etcd3:2380
+    volumes: ["etcd3_data:/etcd-data"]
 
   patroni3:
-    build: ./patroni
-    container_name: patroni3
+    <<: *patroni
     environment:
+      <<: *pg-env
       PATRONI_NAME: patroni3
       PATRONI_POSTGRESQL_CONNECT_ADDRESS: patroni3:5432
       PATRONI_RESTAPI_CONNECT_ADDRESS: patroni3:8008
-      PATRONI_SUPERUSER_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD}
-      PATRONI_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD}
-      PATRONI_REWIND_PASSWORD: ${POSTGRES_REWIND_PASSWORD}
     volumes:
-      - patroni3_data:/var/lib/postgresql/data-parent
-      - ./db/init.sql:/init.sql:ro                   
-      - ./patroni/init-schema.sh:/init-schema.sh:ro
+      - patroni3_data:/var/lib/postgresql/data
       - ./patroni/patroni.yml:/etc/patroni/patroni.yml:ro
-    depends_on:
-      patroni2:
-        condition: service_healthy
-    networks:
-      - db-net
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8008/replica || exit 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 30
-      start_period: 30s
-
-  haproxy:
-    image: haproxy:2.9-alpine
-    container_name: haproxy
-    volumes:
-      - ./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
-    ports:
-      - "5432:5432"
-      - "7001:7000"
-    networks:
-      - db-net
-      - backend-net
-    depends_on:
-      patroni1:
-        condition: service_healthy
-      patroni2:
-        condition: service_healthy
-      patroni3:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 5432 && nc -z 127.0.0.1 5672 || exit 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-      start_period: 10s
-
-  tracking-cache:
-    image: redis:7-alpine
-    container_name: tracking-cache
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    networks:
-      - backend-net
-
-  rabbitmq1:
-    image: rabbitmq:3.13-management-alpine
-    container_name: rabbitmq1
-    hostname: rabbitmq1
-    environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
-      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE}
-    volumes:
-      - rabbitmq1_data:/var/lib/rabbitmq
-      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro 
-    networks:
-      - backend-net
-    healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-
-  rabbitmq2:
-    image: rabbitmq:3.13-management-alpine
-    container_name: rabbitmq2
-    hostname: rabbitmq2
-    environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
-      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE}
-    volumes:
-      - rabbitmq2_data:/var/lib/rabbitmq
-      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro 
-    networks:
-      - backend-net
-    healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
 
   rabbitmq3:
-    image: rabbitmq:3.13-management-alpine
-    container_name: rabbitmq3
+    <<: *rabbit
     hostname: rabbitmq3
-    environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
-      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE}
     volumes:
       - rabbitmq3_data:/var/lib/rabbitmq
-      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro 
-    networks:
-      - backend-net
-    healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-
-  backup-scheduler:
-    image: prodrigestivill/postgres-backup-local:latest
-    container_name: backup-scheduler
-    restart: always
-    user: postgres:postgres
-    environment:
-      POSTGRES_HOST: haproxy
-      POSTGRES_PORT: 5432
-      POSTGRES_DB: logistics
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      SCHEDULE: "@daily"          
-      BACKUP_KEEP_DAYS: 7
-      BACKUP_KEEP_WEEKS: 4
-      BACKUP_KEEP_MONTHS: 6
-      BACKUP_ON_START: "TRUE"     
-    volumes:
-      - ./backups:/backups
-    depends_on:
-      haproxy:
-        condition: service_healthy
-    networks:
-      - db-net
-
-  outbox-dispatcher:
-    build: ./outbox-dispatcher
-    container_name: outbox-dispatcher
-    environment:
-      DATABASE_URL: ${DATABASE_URL}
-      RABBITMQ_URL: ${RABBITMQ_URL}
-      EXCHANGE_NAME: tracking
-      POLL_INTERVAL_MS: "100"
-      BATCH_SIZE: "100"
-    depends_on:
-      haproxy:
-        condition: service_healthy
-    networks:
-      - backend-net
-      - db-net
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
 
 networks:
-  frontend-net:
-    driver: bridge
-
-  backend-net:
-    driver: bridge
-    internal: true
-
-  db-net:
-    driver: bridge
-    internal: true
+  public: {ipam: {config: [{subnet: 172.29.80.0/24}]}}
+  edge: {internal: true, ipam: {config: [{subnet: 172.29.81.0/24}]}}
+  sql: {internal: true, ipam: {config: [{subnet: 172.29.82.0/24}]}}
+  amqp: {internal: true, ipam: {config: [{subnet: 172.29.83.0/24}]}}
+  monitoring: {internal: true, ipam: {config: [{subnet: 172.29.84.0/24}]}}
+  api: {internal: true, ipam: {config: [{subnet: 172.29.85.0/24}]}}
+  ingest: {internal: true, ipam: {config: [{subnet: 172.29.86.0/24}]}}
+  frontend: {internal: true, ipam: {config: [{subnet: 172.29.87.0/24}]}}
+  logs: {internal: true}
+  dashboards: {internal: true}
+  pg: {internal: true}
+  dcs: {internal: true}
+  cache: {internal: true}
+  mq: {internal: true}
 
 volumes:
   etcd1_data:
@@ -344,3 +625,11 @@ volumes:
   rabbitmq1_data:
   rabbitmq2_data:
   rabbitmq3_data:
+  buffers:
+  backups:
+  elastic:
+  queues:
+  prom:
+  alerts:
+  history:
+  grafana:

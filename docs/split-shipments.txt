@@ -1,0 +1,53 @@
+./scripts/compose run --rm --no-deps load-shipments
+
+
+  █ THRESHOLDS
+
+    api1_requests
+    ✓ 'count>0' count=2993
+
+    api2_requests
+    ✓ 'count>0' count=2995
+
+    authorized_reads
+    ✓ 'p(95)<500' p(95)=23.12ms
+
+    checks
+    ✓ 'rate==1' rate=100.00%
+
+    http_req_duration
+    ✓ 'p(95)<500' p(95)=23.41ms
+
+    http_req_failed
+    ✓ 'rate<0.01' rate=0.00%
+
+
+  █ TOTAL RESULTS
+
+    checks_total.......: 11976   387.618969/s
+    checks_succeeded...: 100.00% 11976 out of 11976
+    checks_failed......: 0.00%   0 out of 11976
+
+    ✓ known backend
+    ✓ authorized cache hit
+
+    CUSTOM
+    api1_requests..................: 2993   96.872376/s
+    api2_requests..................: 2995   96.937109/s
+    authorized_reads...............: avg=9.13ms  min=2.44ms  med=5.82ms  max=213.88ms p(90)=16.3ms  p(95)=23.12ms
+
+    HTTP
+    http_req_duration..............: avg=9.25ms  min=2.44ms  med=5.82ms  max=213.88ms p(90)=16.38ms p(95)=23.41ms
+      { expected_response:true }...: avg=9.25ms  min=2.44ms  med=5.82ms  max=213.88ms p(90)=16.38ms p(95)=23.41ms
+    http_req_failed................: 0.00%  0 out of 5996
+    http_reqs......................: 5996   194.068415/s
+
+    EXECUTION
+    iteration_duration.............: avg=60.19ms min=52.71ms med=56.95ms max=267.76ms p(90)=67.45ms p(95)=74.36ms
+    iterations.....................: 5988   193.809485/s
+    vus............................: 12     min=12        max=12
+    vus_max........................: 12     min=12        max=12
+
+    NETWORK
+    data_received..................: 1.9 MB 61 kB/s
+    data_sent......................: 5.9 MB 192 kB/s

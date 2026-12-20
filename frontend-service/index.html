@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Logistics Tracking — личный кабинет</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/ui/styles.css">
+  <script defer src="/ui/app.js"></script>
+</head>
+<body>
+  <header class="topbar wrap">
+    <div class="brand">
+      <svg viewBox="0 0 42 42" width="40" height="40" aria-hidden="true">
+        <rect width="42" height="42" rx="12" fill="#095448"/>
+        <path d="M21 7 34 14 21 21 8 14Z" fill="#bbf5bf"/>
+        <path d="M8 16.5 20 23v13L8 29Z" fill="white"/>
+        <path d="M34 16.5 22 23v13l12-7Z" fill="#6ce2ae"/>
+      </svg>
+      Logistics Tracking
+    </div>
+    <button class="link help" id="help" type="button">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true">
+        <circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 2.8c-1 .4-1 1-1 2M12 17v.1"/>
+      </svg>Как это работает
+    </button>
+  </header>
+
+  <main class="wrap">
+    <section id="welcome" class="welcome">
+      <div class="cover">
+        <div class="cover-copy">
+          <h1>Посылки<br>под контролем</h1>
+          <p>Проверяйте статус отправления и получайте<br class="wide"> уведомления на каждом этапе доставки.</p>
+        </div>
+        <!-- Иллюстрация встроена в HTML, отдельный запрос через WAF не нужен. -->
+        <svg class="scene" viewBox="0 0 560 330" aria-hidden="true">
+          <defs>
+            <linearGradient id="sun" x2="0" y2="1">
+              <stop stop-color="#ffe4a3"/><stop offset="1" stop-color="#f8aa66"/>
+            </linearGradient>
+            <g id="tree"><path d="M0 0l-17 36h7l-13 25h46L10 36h7Z"/></g>
+            <g id="wheel">
+              <circle r="26" fill="#0c3332"/><circle r="15" fill="#68988c"/>
+              <circle r="10" fill="#cae6d8"/><circle r="5" fill="#53877c"/>
+            </g>
+            <g id="windows" fill="#77c6a9">
+              <path d="M0 0h6v9H0zm13 0h6v9h-6zM0 17h6v9H0zm13 0h6v9h-6z"/>
+            </g>
+          </defs>
+          <circle cx="423" cy="117" r="84" fill="url(#sun)"/>
+          <path fill="#78c3a9" opacity=".55" d="M0 140Q90 57 214 136T473 130L560 94V253H0Z"/>
+          <path fill="#3c887a" d="M0 114h46V78h52v94h39v-46h43V95h40v40h68v-30h42V80h30v48h44V97h52v104h36V75h68v147H0Z"/>
+          <path fill="#28695f" d="M0 139h66V99h55v66h112v-38h41v45h83v-44h58v75h39V91h26V68h33v97h47v89H0Z"/>
+          <use href="#windows" x="76" y="111"/><use href="#windows" x="468" y="102"/>
+          <use href="#windows" x="468" y="136"/><use href="#windows" x="365" y="139"/>
+          <path d="M66 169C49 114 155 116 171 78S92 17 75 55 152 98 218 63 326 5 390 67"
+                fill="none" stroke="#bcf5cf" stroke-width="2.5" stroke-dasharray="6 8" stroke-linecap="round"/>
+          <circle cx="66" cy="169" r="7" fill="#c6fac9"/>
+          <g transform="translate(390 41)">
+            <path d="M0 51C-6 44-32 19-32 0a32 32 0 0 1 64 0C32 19 6 44 0 51" fill="#0c3f39"/>
+            <circle r="12" fill="#b9ffbf"/>
+          </g>
+          <g fill="#155148">
+            <use href="#tree" transform="translate(16 113) scale(2)"/>
+            <use href="#tree" transform="translate(69 146) scale(1.3)"/>
+            <use href="#tree" transform="translate(533 104) scale(2.2)"/>
+            <use href="#tree" transform="translate(484 157) scale(1.3)"/>
+          </g>
+          <path d="M0 219Q90 190 190 220T560 195V330H0Z" fill="#0c3935"/>
+          <path d="M0 270 560 229v101H0Z" fill="#18554b"/>
+          <path d="m0 308 560-57" stroke="#7ab49f" stroke-width="3" stroke-dasharray="65 43"/>
+          <ellipse cx="288" cy="256" rx="195" ry="15" fill="#0a332f"/>
+          <!-- Фургон -->
+          <path d="M116 222V123q0-12 12-12h185q13 0 13 13v98Z" fill="#f3f5de"/>
+          <path d="M116 205h210v23H116Z" fill="#c4dec9"/>
+          <path d="M326 139h55q11 0 19 11l32 48 21 7q9 3 9 15v20H326Z" fill="#7ce7af"/>
+          <path d="M346 151h34q5 0 9 6l26 40h-69Z" fill="#164a46"/>
+          <path d="M380 151q5 0 9 6l26 40h-14l-32-46Z" fill="#326e66"/>
+          <path d="M342 206h15" stroke="#28594e" stroke-width="5" stroke-linecap="round"/>
+          <path d="M108 227h218v-7h134q7 0 7 8v14H108Z" fill="#387669"/>
+          <rect x="441" y="210" width="20" height="9" rx="3" fill="#ffe5a0"/>
+          <use href="#wheel" x="166" y="239"/><use href="#wheel" x="393" y="239"/>
+          <g transform="translate(224 165)">
+            <path d="M-25-14 0-28 25-14 0 0Z" fill="#198367"/>
+            <path d="M-25-10-2 3v26l-23-14Z" fill="#0b5047"/>
+            <path d="M25-10 2 3v26l23-14Z" fill="#69c99b"/>
+            <path d="M-36-5h-20m20 13h-33m33 13h-17" stroke="#198367" stroke-width="5" stroke-linecap="round"/>
+          </g>
+          <!-- Коробка на переднем плане -->
+          <g transform="translate(55 221)">
+            <path d="m0 0 52-14 44 17-52 15Z" fill="#ffe0a2"/>
+            <path d="m0 0 44 18v65L0 61Z" fill="#d88b51"/>
+            <path d="M44 18 96 3v62L44 83Z" fill="#f5b569"/>
+            <path d="m19-5 12-3L76 9v22l-12 3V12Z" fill="#fff1d0"/>
+            <path d="m10 46 20 9v11l-20-9Z" fill="#ffdec0"/>
+          </g>
+        </svg>
+      </div>
+
+      <div class="entry">
+        <div class="tabs" aria-label="Доступ к кабинету">
+          <button type="button" id="login-tab" aria-pressed="true">Вход</button>
+          <button type="button" id="register-tab" aria-pressed="false">Регистрация</button>
+        </div>
+        <h2 id="entry-title">Войти в кабинет</h2>
+        <form id="account-form">
+          <label>Логин
+            <input id="username" autocomplete="username" placeholder="Введите логин" required maxlength="64">
+          </label>
+          <label for="password">Пароль</label>
+          <div class="password">
+            <input id="password" type="password" autocomplete="current-password" placeholder="Введите пароль" required>
+            <button type="button" id="show-password" aria-label="Показать пароль" aria-pressed="false">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M2 12Q12-4 22 12 12 28 2 12Z"/><circle cx="12" cy="12" r="3.3"/>
+                <path id="slash" d="M3 3l18 18" visibility="hidden"/>
+              </svg>
+            </button>
+          </div>
+          <div id="role-field" hidden>
+            <label>Роль
+              <select id="role"><option value="client">Клиент</option><option value="courier">Курьер</option></select>
+            </label>
+            <small id="role-hint">Клиент может войти сразу после регистрации.</small>
+          </div>
+          <button class="primary" type="submit">
+            <span id="submit-label">Войти</span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+          </button>
+        </form>
+        <p id="entry-message" class="message" role="status"></p>
+      </div>
+    </section>
+
+    <section id="workspace" hidden>
+      <div class="session">
+        <div><small id="identity"></small><h1 id="workspace-title"></h1></div>
+        <div class="actions">
+          <button id="refresh" class="secondary">Обновить сессию</button>
+          <button id="logout" class="secondary">Выйти</button>
+        </div>
+      </div>
+      <div class="layout">
+        <div class="stack">
+          <form id="parcel-form" class="panel" hidden>
+            <h2 id="parcel-title">Поиск посылки</h2>
+            <label>Трек-номер
+              <input id="tracking" placeholder="TRK-42" required pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64">
+            </label>
+            <div id="courier-fields" hidden>
+              <label>Логин клиента
+                <input id="client" placeholder="Обязателен при создании" maxlength="64">
+              </label>
+              <label>Статус
+                <select id="status">
+                  <option value="created">Зарегистрирована</option>
+                  <option value="in_transit">В пути</option>
+                  <option value="out_for_delivery">Передана курьеру</option>
+                  <option value="delivered">Доставлена</option>
+                  <option value="failed">Не доставлена</option>
+                </select>
+              </label>
+            </div>
+            <div class="actions">
+              <button id="parcel-submit" class="primary">Проверить статус</button>
+              <button id="history" class="secondary" value="history">История</button>
+              <button id="delete" class="danger" value="delete" hidden>Удалить</button>
+            </div>
+          </form>
+          <button id="inbox" class="secondary" hidden>Мои уведомления <span aria-hidden="true">→</span></button>
+          <form id="access-form" class="panel" hidden>
+            <h2>Права пользователя</h2>
+            <label>Логин<input id="account" required maxlength="64" placeholder="Логин пользователя"></label>
+            <label>Роль
+              <select id="access-role">
+                <option value="courier">Курьер</option>
+                <option value="client">Клиент</option>
+                <option value="admin">Администратор</option>
+              </select>
+            </label>
+            <label class="checkbox"><input type="checkbox" id="active" checked>Аккаунт активен</label>
+            <button class="primary">Сохранить права</button>
+          </form>
+        </div>
+        <section class="panel result" aria-live="polite">
+          <h2 id="result-title">Результат</h2>
+          <p id="message" class="message" role="status"></p>
+          <div id="output"></div>
+          <details id="details" hidden><summary>Ответ API</summary><pre id="json"></pre></details>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="guide" aria-labelledby="guide-title">
+    <h2 id="guide-title">Как это работает</h2>
+    <p><b>Клиент</b> проверяет посылку по трек-номеру, смотрит историю и отмечает уведомления прочитанными.</p>
+    <p><b>Курьер</b> указывает логин клиента при создании отправления. Для обновления достаточно трек-номера и статуса.</p>
+    <p><b>Администратор</b> активирует курьеров после регистрации и управляет правами.</p>
+    <p>Сессия доступна в этой вкладке. При перезагрузке страницы потребуется снова войти.</p>
+    <form method="dialog"><button class="primary">Понятно</button></form>
+  </dialog>
+</body>
+</html>

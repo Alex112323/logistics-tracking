@@ -1,0 +1,54 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+rule_files: [/etc/prometheus/alerts.yml]
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: tracking
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/api.json]
+        refresh_interval: 10s
+  - job_name: auth
+    static_configs:
+      - targets: ["auth1-http:8000", "auth2-http:8000"]
+  - job_name: notification
+    static_configs:
+      - targets: ["notification1-http:8000", "notification2-http:8000"]
+  - job_name: messaging
+    static_configs:
+      - targets: ["event-worker:9101", "outbox-dispatcher:9101"]
+  - job_name: haproxy
+    static_configs:
+      - targets: ["proxy-monitor:8404"]
+  - job_name: nginx
+    static_configs:
+      - targets: ["nginx-exporter:9113", "frontend-exporter:9113", "ops-exporter:9113"]
+  - job_name: linux
+    static_configs:
+      - targets: ["node-exporter:9100"]
+  - job_name: redis
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+  - job_name: postgres
+    static_configs:
+      - targets: ["pg-exporter1:9187", "pg-exporter2:9187", "pg-exporter3:9187"]
+  - job_name: patroni
+    static_configs:
+      - targets: ["patroni1:8008", "patroni2:8008", "patroni3:8008"]
+  - job_name: etcd
+    static_configs:
+      - targets: ["etcd1:2379", "etcd2:2379", "etcd3:2379"]
+  - job_name: rabbitmq
+    static_configs:
+      - targets: ["rabbitmq1:15692", "rabbitmq2:15692", "rabbitmq3:15692"]
+  - job_name: fluent-bit
+    metrics_path: /api/v1/metrics/prometheus
+    static_configs:
+      - targets: ["fluent-bit:2020"]
+  - job_name: monitoring
+    static_configs:
+      - targets: ["prometheus:9090", "alertmanager:9093", "grafana:3000", "notifier:9099"]
