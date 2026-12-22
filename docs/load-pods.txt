@@ -1,0 +1,49 @@
+./scripts/compose run --rm --no-deps load
+
+
+  █ THRESHOLDS
+
+    api1_requests
+    ✓ 'count>0' count=3388
+
+    api2_requests
+    ✓ 'count>0' count=3386
+
+    checks
+    ✓ 'rate==1' rate=100.00%
+
+    http_req_duration
+    ✓ 'p(95)<500' p(95)=5.26ms
+
+    http_req_failed
+    ✓ 'rate<0.01' rate=0.00%
+
+
+  █ TOTAL RESULTS
+
+    checks_total.......: 13548   450.890434/s
+    checks_succeeded...: 100.00% 13548 out of 13548
+    checks_failed......: 0.00%   0 out of 13548
+
+    ✓ known backend
+    ✓ hello world
+
+    CUSTOM
+    api1_requests..................: 3388   112.755889/s
+    api2_requests..................: 3386   112.689327/s
+
+    HTTP
+    http_req_duration..............: avg=2.21ms  min=354.95µs med=1.56ms  max=67.24ms  p(90)=4.03ms  p(95)=5.26ms
+      { expected_response:true }...: avg=2.21ms  min=354.95µs med=1.56ms  max=67.24ms  p(90)=4.03ms  p(95)=5.26ms
+    http_req_failed................: 0.00%  0 out of 6774
+    http_reqs......................: 6774   225.445217/s
+
+    EXECUTION
+    iteration_duration.............: avg=53.15ms min=50.46ms  med=52.55ms max=118.99ms p(90)=55.18ms p(95)=56.66ms
+    iterations.....................: 6774   225.445217/s
+    vus............................: 12     min=12        max=12
+    vus_max........................: 12     min=12        max=12
+
+    NETWORK
+    data_received..................: 1.1 MB 38 kB/s
+    data_sent......................: 461 kB 15 kB/s

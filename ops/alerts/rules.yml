@@ -1,0 +1,21 @@
+groups:
+  - name: logistics
+    rules:
+      - alert: TrackingReplicaDown
+        expr: up{job="tracking"} == 0
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: 'Реплика {{ $labels.instance }} недоступна более 30 секунд'
+      - alert: WafRejections
+        expr: logistics_waf_rejections_2m >= 3
+        for: 10s
+        labels: {severity: warning}
+        annotations:
+          summary: 'За 2 минуты WAF отклонил {{ $value }} запросов. Проверьте IP в Kibana.'
+      - alert: DataServiceDown
+        expr: nginx_up == 0 or pg_up == 0 or redis_up == 0 or logistics_elk_up == 0 or up{job!="tracking"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Недоступен компонент {{ $labels.instance }} {{ $labels.component }}'

@@ -1,5 +1,4 @@
 scope: tracking-cluster
-name: ${PATRONI_NAME}
 
 restapi:
   listen: 0.0.0.0:8008
@@ -15,6 +14,8 @@ bootstrap:
     ttl: 30
     loop_wait: 10
     retry_timeout: 10
+    synchronous_mode: true
+    synchronous_node_count: 1
     maximum_lag_on_failover: 1048576
     postgresql:
       use_pg_rewind: true
@@ -30,10 +31,9 @@ bootstrap:
     - data-checksums
 
   pg_hba:
-    - host replication replicator 0.0.0.0/0 md5
-    - host all all 0.0.0.0/0 md5
+    - host replication replicator 0.0.0.0/0 scram-sha-256
+    - host all all 0.0.0.0/0 scram-sha-256
 
-  post_init: /init-schema.sh 
 
 postgresql:
   listen: 0.0.0.0:5432
@@ -41,10 +41,7 @@ postgresql:
   authentication:
     replication:
       username: replicator
-      password: ${PATRONI_REPLICATION_PASSWORD}   
     superuser:
       username: postgres
-      password: ${PATRONI_SUPERUSER_PASSWORD}
     rewind:
       username: rewind_user
-      password: ${PATRONI_REWIND_PASSWORD}

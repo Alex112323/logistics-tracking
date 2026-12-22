@@ -1,0 +1,4 @@
+asyncpg==0.29.0
+aio-pika==9.4.3
+pydantic-settings==2.5.2
+prometheus-client==0.22.1

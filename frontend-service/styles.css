@@ -1,0 +1,153 @@
+/* Общие элементы */
+:root {
+  --ink: #122e2b;
+  --green: #095448;
+  --muted: #58716c;
+  --line: #d7e2dd;
+  --paper: #f5f8f6;
+  font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body, h1, h2, p { margin: 0; }
+h1, h2 { line-height: 1.12; letter-spacing: -.023em; }
+h2 { font-size: 1.65rem; }
+.wrap { width: min(1120px, 91%); margin: auto; }
+.topbar, .brand, .actions, .session, .tabs, button, .checkbox { display: flex; align-items: center; }
+.topbar, .session { justify-content: space-between; gap: 18px; }
+.topbar { padding: 28px 0; }
+.brand { gap: 12px; font-size: 1.27rem; font-weight: 730; letter-spacing: -.023em; }
+.icon { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+button, select, input { font: inherit; color: inherit; }
+button {
+  background: none;
+  border: 0;
+  border-radius: 12px;
+  padding: 12px 19px;
+  font-weight: 600;
+  cursor: pointer;
+  gap: 9px;
+  justify-content: center;
+}
+button:disabled { opacity: .6; cursor: wait; }
+:focus-visible { outline: 3px solid #53ae99; outline-offset: 3px; }
+.link { font-size: .94rem; padding: 8px 0; color: var(--muted); }
+.link:hover { color: var(--green); text-decoration: underline; }
+.primary { color: white; background: var(--green); }
+.primary:hover { background: #083f36; }
+.secondary { background: white; border: 1px solid var(--line); }
+.secondary:hover { background: #e8f4ec; border-color: #9dc2b5; }
+.danger { color: #a53423; }
+.danger:hover { background: #fff0ed; }
+label, small { display: block; font-size: .9rem; }
+label { font-weight: 600; margin-top: 21px; }
+small { color: var(--muted); margin-top: 8px; }
+input, select {
+  display: block;
+  background: white;
+  width: 100%;
+  border: 1px solid #cddbd5;
+  border-radius: 11px;
+  padding: 13px 15px;
+  font-weight: 400;
+  font-size: 1rem;
+  margin-top: 8px;
+  min-height: 52px;
+}
+input::placeholder { color: #788b86; }
+input:focus, select:focus { border-color: var(--green); outline: 3px solid #cceee0; outline-offset: 0; }
+.message { color: var(--green); font-size: .94rem; }
+.message:not(:empty) { margin-top: 18px; }
+.error { color: #ac3726; }
+
+/* Вход и регистрация */
+.welcome {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: clamp(16px, 6vh, 85px) auto 48px;
+  background: white;
+  border-radius: 30px;
+  overflow: hidden;
+  box-shadow: 0 16px 54px #163a3010, 0 1px 5px #163a300b;
+}
+.cover {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: white;
+  background: linear-gradient(160deg, #073e39 15%, #12685b 72%, #438b78);
+}
+.cover-copy { padding: 11% 9% 0; }
+.cover h1 { font-size: clamp(2.4rem, 4.1vw, 3.65rem); line-height: 1.04; letter-spacing: -.032em; }
+.cover p { margin-top: 22px; color: #d3eee3; font-size: 1.075rem; line-height: 1.55; }
+.scene { width: 100%; display: block; margin-top: 12px; }
+.entry { margin: auto; width: min(380px, 78%); padding: 48px 0; }
+.tabs { padding: 5px; background: #eff3f1; border-radius: 14px; margin-bottom: 36px; }
+.tabs button { flex: 1; padding: 10px 6px; color: var(--muted); font-size: .94rem; }
+.tabs button[aria-pressed="true"] { background: white; color: var(--green); box-shadow: 0 1px 5px #163a3018; }
+.entry h2 { margin-bottom: 26px; font-size: 1.95rem; }
+.password { position: relative; }
+.password input { padding-right: 55px; }
+.password button { position: absolute; inset: 0 0 0 auto; color: var(--muted); padding: 0 16px; }
+.entry .primary, #access-form .primary { margin-top: 30px; width: 100%; min-height: 52px; }
+dialog { width: min(92%, 475px); border: none; border-radius: 24px; padding: 32px; color: var(--ink); }
+dialog::backdrop { background: #0c302e88; }
+dialog p { margin: 20px 0; }
+dialog button { width: 100%; }
+
+/* Рабочее место */
+.session { padding: 30px 0; flex-wrap: wrap; }
+.session h1 { margin-top: 5px; font-size: clamp(2rem, 4vw, 2.8rem); }
+.actions { gap: 10px; flex-wrap: wrap; }
+.layout { display: grid; grid-template-columns: 2fr 3fr; align-items: start; gap: 25px; padding-bottom: 48px; }
+.stack { display: grid; gap: 16px; }
+.panel {
+  background: white;
+  border: 1px solid var(--line);
+  padding: clamp(20px, 3vw, 36px);
+  border-radius: 22px;
+  min-width: 0;
+}
+.panel h2 { font-size: 1.42rem; overflow-wrap: anywhere; }
+.panel .actions { margin-top: 26px; }
+.panel .primary { flex: 1; }
+.checkbox { gap: 10px; }
+.checkbox input { min-height: 0; height: 18px; width: 18px; margin: 0; accent-color: var(--green); }
+#inbox { justify-content: space-between; }
+#output { overflow-wrap: anywhere; }
+#output > p { margin-top: 18px; color: var(--muted); }
+.record { padding: 18px 0; border-bottom: 1px solid var(--line); }
+.record button { color: var(--green); padding-bottom: 0; }
+.record small { margin-top: 5px; }
+.record strong { color: var(--green); }
+.record.unread { padding-left: 18px; border-left: 3px solid #29af81; margin-top: 14px; background: #f4faf6; }
+details { margin-top: 24px; font-size: .9rem; color: var(--muted); }
+summary { cursor: pointer; }
+pre { background: var(--paper); padding: 16px; white-space: pre-wrap; border-radius: 12px; }
+@media (max-width: 920px) {
+  .wide { display: none; }
+  .entry { width: 84%; }
+  .layout { grid-template-columns: 1fr 1.15fr; }
+}
+@media (max-width: 760px) {
+  .topbar { padding: 19px 0; }
+  .brand { font-size: 1rem; gap: 8px; }
+  .brand svg { width: 32px; height: 32px; }
+  .help { font-size: 0; gap: 0; padding: 10px; }
+  .help .icon { width: 24px; height: 24px; }
+  .welcome, .layout { grid-template-columns: 1fr; }
+  .welcome { margin-top: 8px; border-radius: 22px; }
+  .cover { display: grid; grid-template-columns: 46% 54%; align-items: center; overflow: hidden; }
+  .cover-copy { padding: 20px 0 20px 18px; z-index: 1; }
+  .cover h1 { font-size: clamp(1.2rem, 5vw, 2rem); }
+  .cover p { display: none; }
+  .scene { align-self: end; width: 110%; mask-image: linear-gradient(90deg, transparent, black 16%); }
+  .entry { width: 88%; padding: 26px 0 32px; }
+  .entry h2 { font-size: 1.55rem; margin-bottom: 20px; }
+  .tabs { margin-bottom: 24px; }
+  .actions button { padding: 11px 14px; font-size: .9rem; }
+  .session { padding: 10px 0 24px; overflow-wrap: anywhere; }
+  .layout { gap: 18px; }
+}
