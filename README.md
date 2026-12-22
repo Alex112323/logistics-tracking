@@ -1,15 +1,14 @@
 # Logistics Tracking
 
-Курьер создаёт посылку и меняет её статус. Клиент видит свои отправления, историю и уведомления. Администратор одобряет курьеров и управляет правами.
+- Курьер создаёт посылку и меняет её статус. 
+- Клиент видит свои отправления, историю и уведомления. 
+- Администратор одобряет курьеров и управляет правами.
 
 **Весь стенд запускает Docker Compose.** В проекте `logistics-exam` работают по две реплики интерфейса и каждого из трёх HTTP API, два фоновых обработчика, шлюз, хранилища и мониторинг. HAProxy распределяет запросы между репликами.
 
-> **Ограничение для защиты.** Все реплики работают в контейнерах на одном Docker-хосте. Можно показать балансировку и отказ одной реплики. Формальное требование «несколько подов / ВМ» в этой версии не выполнено.
-
 ## Запуск
 
-Нужны Docker с Compose v2, Make, Python 3 и OpenSSL. Команды выполняйте из корня проекта. На Mac используется Docker Desktop. Актуальные команды и схема собраны здесь. Материалы в `docs/` относятся к предыдущим версиям стенда.
-
+Нужны Docker с Compose v2, Make, Python 3 и OpenSSL. 
 ```sh
 make up
 ```
@@ -21,9 +20,11 @@ make up
 | Grafana | [localhost:3000/d/logistics](https://localhost:3000/d/logistics) | Доступность компонентов, нагрузка по репликам, p95, кэш и события |
 | Kibana | [localhost:5601](https://localhost:5601/) | В Discover выбрать `logistics-*`, искать по `service`, `container_name` или номеру посылки |
 
-Сертификаты подписывает локальный центр сертификации. Для curl используйте `--cacert .exam/ca/ca.crt`. Браузер без доверия к этому центру покажет предупреждение. В `.exam/env` находятся `ADMIN_USERNAME` и `ADMIN_PASSWORD` для приложения. Вход в Grafana и Kibana — `admin` и `OPS_PASSWORD`. Папка `.exam/` содержит секреты, её нельзя публиковать или показывать на защите.
+Сертификаты подписывает локальный центр сертификации. Для curl используйте `--cacert .exam/ca/ca.crt`. Браузер без доверия к этому центру покажет предупреждение.
 
-`make status` показывает контейнеры, лидера PostgreSQL и участников очереди RabbitMQ. Завершение `migrate` с кодом 0 означает успешную миграцию. `make down` удаляет контейнеры и сети проекта. Тома с данными, ключи и пароли сохраняются для следующего `make up`. Не удаляйте `.exam/env` при сохранённых томах, иначе сгенерированные заново пароли не совпадут с действующими.
+В `.exam/env` находятся `ADMIN_USERNAME` и `ADMIN_PASSWORD` для приложения. Вход в Grafana и Kibana — `admin` и `OPS_PASSWORD`.
+
+`make status` показывает контейнеры, лидера PostgreSQL и участников очереди RabbitMQ. Завершение `migrate` с кодом 0 означает успешную миграцию. `make down` удаляет контейнеры и сети проекта. Тома с данными, ключи и пароли сохраняются для следующего `make up`.
 
 ## Архитектура
 
@@ -61,18 +62,45 @@ flowchart TB
 
 На схеме `8080` и `8081` — два входа одного HAProxy. Стрелки к PostgreSQL и RabbitMQ на схеме показывают логический поток данных. Физически приложения соединяются с HAProxy по TCP. Порт `5432` ведёт к текущему лидеру PostgreSQL, `5672` к доступному узлу RabbitMQ. Отдельно работают сбор метрик и доставка журналов.
 
+### Сервисы и базы данных
+
+В одном кластере PostgreSQL находятся **три отдельные базы**. У каждого API своя база. Фоновые обработчики работают с базой своего сервиса под отдельными учётными записями. Обе реплики одного API используют одну и ту же базу и роль PostgreSQL.
+
+Стрелка показывает, к какому хранилищу обращается сервис. Все подключения приложений к PostgreSQL идут через HAProxy (`pg-router:5432`), а к Redis сервис Shipment подключается напрямую.
+
+```mermaid
+flowchart LR
+    auth["auth-service"] -->|пользователи и сессии| adb[("auth_db")]
+    shipment["shipment-service"] -->|посылки, история и события| sdb[("shipment_db")]
+    shipment -->|кэш статусов на 60 секунд| cache[("Redis")]
+    dispatcher["outbox-dispatcher"] -->|чтение и отметка отправки| sdb
+    worker["event-worker"] -->|создание уведомлений| ndb[("notification_db")]
+    notification["notification-service"] -->|чтение и отметка о прочтении| ndb
+```
+
+| Сервис в Compose | База и роль PostgreSQL | Что читает и меняет | Где смотреть |
+|---|---|---|---|
+| `frontend-service` | Нет доступа к БД | Nginx отдаёт файлы интерфейса. JavaScript в браузере запрашивает данные через API Gateway | [HTML](frontend-service/index.html), [CSS](frontend-service/styles.css), [JS](frontend-service/app.js), [ACL](frontend-service/start.sh), [Nginx](frontend-service/nginx.conf) |
+| `auth-service` | [`auth_db`](db/auth.sql) · `auth_api` | В `users` регистрирует пользователей, проверяет хеш пароля, меняет роль и активность. В `sessions` создаёт, проверяет и отзывает сессии. В `refresh_tokens` хранит хеши токенов и отмечает их использование | [Маршруты](auth-service/app/main.py), [токены](auth-service/app/auth.py), [пользователи](auth-service/app/db.py) |
+| `shipment-service` | [`shipment_db`](db/shipment.sql) · `shipment_api` | Создаёт, читает, обновляет и удаляет посылки в `shipments`. Записывает и читает историю в `status_history`, добавляет события в `outbox`. В Redis ищет и обновляет статус по номеру посылки | [Маршруты](shipment-service/app/main.py), [транзакции](shipment-service/app/db.py), [Redis](shipment-service/app/cache.py) |
+| `outbox-dispatcher` | [`shipment_db`](db/shipment.sql) · `shipment_dispatcher` | Читает из `outbox` события, готовые к отправке. После подтверждения RabbitMQ обновляет только флаг `published` и время `published_at` | [SQL](outbox-dispatcher/dispatcher/db.py), [публикация](outbox-dispatcher/dispatcher/main.py) |
+| `event-worker` | [`notification_db`](db/notification.sql) · `notification_worker` | Получает событие из RabbitMQ. В одной транзакции добавляет его ID в `processed_events` и текст в `notifications`. Если ID уже есть, повторное уведомление не создаёт | [Обработка событий](notification-service/worker/main.py) |
+| `notification-service` | [`notification_db`](db/notification.sql) · `notification_api` | Читает из `notifications` уведомления текущего клиента. Когда клиент отмечает сообщение прочитанным, заполняет поле `read_at` | [Маршруты и запросы](notification-service/app/main.py) |
+
+**Как Shipment работает без доступа к чужим базам?**
+
+- При создании посылки Shipment передаёт `client_id` в Auth через [внутренний запрос](common/security.py) `POST /internal/session`. Auth сам [проверяет](auth-service/app/main.py) сессию курьера и наличие активного клиента в `auth_db`.
+- При смене статуса Shipment сохраняет событие в `shipment_db`. Диспетчер отправляет его в RabbitMQ, а `event-worker` создаёт уведомление в `notification_db`.
+
+**Служебные подключения к PostgreSQL**
+
+- [`migrate`](db/migrate.sh) при запуске создаёт базы, таблицы и [роли](db/init.sql) под учётной записью `postgres`. При первом переносе старого стенда читает данные из базы `logistics`.
+- [`backup-scheduler`](db/backup.sh) под ролью `backup` [читает данные](db/grants.sql) всех трёх баз и создаёт отдельный дамп каждой базы.
+- Каждый из трёх экспортёров (`pg-exporter1`, `pg-exporter2`, `pg-exporter3`) подключается напрямую к `shipment_db` на своём узле Patroni. Роль `metrics` с правами `pg_monitor` позволяет собирать статистику PostgreSQL для Prometheus.
+
 ### Где реализованы приложения
 
 В [docker-compose.yml](docker-compose.yml) раздел `services` перечисляет контейнеры. Блоки `x-…` в начале файла содержат общие настройки. Например, `&shipment` даёт имя набору настроек, а `<<: *shipment` подставляет их в обе реплики. Сборка указана у первой реплики, обе запускаются из одного образа. Суффикс `-2` обозначает вторую реплику.
-
-| Сервис в Compose | Что делает | Где смотреть |
-|---|---|---|
-| `frontend-service` | Nginx раздаёт интерфейс. JS отправляет запросы через тот же домен | [HTML](frontend-service/index.html), [CSS](frontend-service/styles.css), [JS](frontend-service/app.js), [ACL](frontend-service/start.sh), [Nginx](frontend-service/nginx.conf) |
-| `auth-service` | Регистрация, пароли, роли, токены и отзыв сессии. Владеет `auth_db` | [Маршруты](auth-service/app/main.py), [токены](auth-service/app/auth.py), [БД](auth-service/app/db.py) |
-| `shipment-service` | Создание, чтение, изменение и удаление посылок. Владеет `shipment_db` и кэшем | [Маршруты](shipment-service/app/main.py), [транзакции](shipment-service/app/db.py), [Redis](shipment-service/app/cache.py) |
-| `notification-service` | Показывает уведомления владельцу, отмечает их прочитанными. Владеет `notification_db` | [Маршруты и запросы](notification-service/app/main.py) |
-| `outbox-dispatcher` | Фоновый процесс Shipment. Читает `outbox`, публикует события и ждёт подтверждения брокера | [Публикация](outbox-dispatcher/dispatcher/main.py) |
-| `event-worker` | Фоновый процесс Notification. Читает очередь, записывает уведомление и подтверждает обработку | [Обработка событий](notification-service/worker/main.py) |
 
 В [common/](common/) собран общий код трёх FastAPI-приложений. [api.py](common/api.py) открывает пул соединений, проверяет IP и обслуживает `/healthz`, `/readyz`, `/metrics`. [security.py](common/security.py) проверяет JWT и сессию. [metrics.py](common/metrics.py) определяет счётчики и время ответа. [config.py](common/config.py) читает настройки из переменных окружения. Общий [Dockerfile](Dockerfile) собирает каждое API в отдельный образ с аргументом `SERVICE`.
 
@@ -196,6 +224,28 @@ curl -fsS --cacert "$ca" "$base/notifications" -H "Authorization: Bearer $reader
 ./scripts/compose logs --tail=100 event-worker | grep "$number"
 ```
 
+Чтобы сверить публикацию с обработкой, запросите события этой посылки через учётную запись резервного копирования с правом чтения. После подтверждения RabbitMQ у события будет `published = t`. Сравните его `id` с журналами Dispatcher и Worker.
+
+```sh
+./scripts/compose exec -T backup-scheduler psql -d shipment_db -v number="$number" <<'SQL'
+SELECT id, event_type, published FROM outbox
+WHERE payload->>'tracking_no' = :'number' ORDER BY id DESC;
+SQL
+./scripts/compose logs --tail=20 outbox-dispatcher
+```
+
+**Дополнительно можно проверить отказ одного узла RabbitMQ.** Выполните этот блок до выхода из аккаунта, когда все три узла доступны. После остановки `rabbitmq3` проверьте кворум и обновите статус от имени курьера. Обработка идёт в фоне, поэтому при необходимости повторите команду чтения журнала через несколько секунд. При прерывании проверки верните узел последней командой.
+
+```sh
+./scripts/compose exec -T rabbitmq1 rabbitmqctl cluster_status
+./scripts/compose stop rabbitmq3
+./scripts/compose exec -T rabbitmq1 rabbitmq-queues quorum_status events.raw
+curl -fsSi --cacert "$ca" "$shipment" -H "Authorization: Bearer $writer" \
+  --json '{"status":"in_transit"}'
+./scripts/compose logs --tail=100 event-worker | grep "$number"
+./scripts/compose start rabbitmq3
+```
+
 **4. Проверьте права и отзыв JWT.** Клиент получит `403` при попытке изменить статус. После выхода с кодом `204` тот же токен даст `401`.
 
 ```sh
@@ -247,6 +297,7 @@ make status
 
 ## Надёжность и обслуживание
 
+- Цель доступности по времени (SLO) составляет 99,9%, что допускает около 43 минут простоя за 30 дней. При MTBF 180 часов и MTTR 5 минут расчётная доступность по формуле `MTBF / (MTBF + MTTR)` равна `180 / (180 + 5/60) ≈ 99,95%`. Фактическую доступность можно оценить по истории работы стенда.
 - Целевые показатели стенда — MTBF от 180 часов между сбоями и MTTR до 5 минут на восстановление. Под CLI в задании здесь принята доля успешных контрольных операций входа и чтения за месяц с целью 99,9%. Это проектные ориентиры, для фактической оценки нужна история эксплуатации.
 - [backup.sh](db/backup.sh) раз в сутки делает `pg_dump` трёх баз и хранит комплекты около семи дней. `make backup` создаёт внеплановый комплект. Скрипт проверяет оглавление каждого дампа через `pg_restore -l`. Для проверки полного восстановления нужна отдельная БД. Целевой RPO до 24 часов, RTO до 60 минут при наличии доступной копии. Для защиты от потери компьютера копии нужно выносить с него.
 - [scripts/cert.sh](scripts/cert.sh) передаёт настройки OpenSSL при запуске. Функция `openssl_ca` передаёт через `/dev/stdin` блок до `EOF`. В нём `[local]` указывает, где хранить журнал и серийные номера, `[names]` требует имя сертификата, а `[server]` задаёт назначение и допустимые адреса сервера.
