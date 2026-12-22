@@ -12,6 +12,8 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from . import metrics
 from .config import allowed, denied, settings
 
+# Адреса двух реплик Shipment и Notification в сети api.
+SESSION_CLIENTS = {"172.29.85.31", "172.29.85.32", "172.29.85.35", "172.29.85.36"}
 log = logging.getLogger("uvicorn.error")
 
 
@@ -49,10 +51,8 @@ def create_app(title: str, prefix: str = "", lifespan=resources) -> FastAPI:
         if request.url.path == "/metrics":
             authorized = peer == settings.prometheus_ip
         elif request.url.path == "/internal/session":
-            # На закрытом порту HAProxy ставит проверенный TCP-адрес сервиса.
-            authorized = proxied and address in {
-                "172.29.85.20", "172.29.85.31", "172.29.85.32", "172.29.85.35", "172.29.85.36",
-            }
+            # На внутреннем порту HAProxy записывает адрес вызывающего сервиса.
+            authorized = proxied and address in SESSION_CLIENTS
         else:
             authorized = probe or (proxied and permitted(address))
         if not authorized:

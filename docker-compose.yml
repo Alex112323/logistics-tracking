@@ -31,7 +31,6 @@ x-etcd-env: &dcs-env
 
 x-patroni: &patroni
   <<: *service
-  build: ./patroni
   image: logistics-exam-patroni
   networks: [dcs, pg]
   depends_on:
@@ -71,8 +70,28 @@ x-acl: &acl
   ACL_ALLOW_CIDRS: ${ACL_ALLOW_CIDRS}
   ACL_DENY_CIDRS: ${ACL_DENY_CIDRS}
 
-x-api: &api
+x-app: &app
   <<: *service
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-frontend: &frontend
+  <<: *app
+  image: logistics-exam-frontend
+  environment: *acl
+  networks: [frontend]
+  tmpfs: [/tmp]
+  mem_limit: 64m
+  cpus: 0.5
+  healthcheck:
+    test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]
+    interval: 5s
+    timeout: 3s
+    retries: 5
+
+x-api: &api
+  <<: *app
   volumes: [./.exam/jwt/public.pem:/keys/public.pem:ro]
   depends_on:
     migrate: {condition: service_completed_successfully}
@@ -86,7 +105,6 @@ x-api: &api
 
 x-auth: &auth
   <<: *api
-  build: {context: ., args: {SERVICE: auth-service}}
   image: logistics-exam-auth
   environment:
     <<: *acl
@@ -99,7 +117,6 @@ x-auth: &auth
 
 x-shipment: &shipment
   <<: *api
-  build: {context: ., args: {SERVICE: shipment-service}}
   image: logistics-exam-shipment
   environment:
     <<: *acl
@@ -108,7 +125,6 @@ x-shipment: &shipment
 
 x-notification: &notification
   <<: *api
-  build: {context: ., args: {SERVICE: notification-service}}
   image: logistics-exam-notification
   environment:
     <<: *acl
@@ -117,24 +133,83 @@ x-notification: &notification
 x-messaging: &messaging
   RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@mq-router:5672/
 
-x-broker-ready: &broker-ready
-  rabbitmq1: {condition: service_healthy}
-  rabbitmq2: {condition: service_healthy}
-  rabbitmq3: {condition: service_healthy}
-  haproxy: {condition: service_healthy}
+x-worker: &worker
+  <<: *app
+  networks: [sql, amqp, worker_metrics]
+  mem_limit: 256m
+  cpus: 0.5
+  depends_on:
+    migrate: {condition: service_completed_successfully}
+    rabbitmq1: {condition: service_healthy}
+    rabbitmq2: {condition: service_healthy}
+    rabbitmq3: {condition: service_healthy}
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/metrics')"]
+    interval: 10s
+    timeout: 5s
+    retries: 10
 
 services:
-  scenario:
-    image: logistics-exam-shipment
-    profiles: [test]
-    logging: *logs
-    command: ["python", "/test.py"]
-    volumes: [./tests/scenario.py:/test.py:ro]
+  # Один образ на пару реплик. Внутренние имена *-http существуют только в сети api.
+  frontend-service:
+    <<: *frontend
+    build: ./frontend-service
+  frontend-service-2:
+    <<: *frontend
+
+  auth-service:
+    <<: *auth
+    build: {context: ., args: {SERVICE: auth-service}}
+    networks:
+      api: {aliases: [auth1-http], ipv4_address: 172.29.85.33}
+      sql: {}
+  auth-service-2:
+    <<: *auth
+    networks:
+      api: {aliases: [auth2-http], ipv4_address: 172.29.85.34}
+      sql: {}
+
+  notification-service:
+    <<: *notification
+    build: {context: ., args: {SERVICE: notification-service}}
+    networks:
+      api: {aliases: [notification1-http], ipv4_address: 172.29.85.35}
+      sql: {}
+  notification-service-2:
+    <<: *notification
+    networks:
+      api: {aliases: [notification2-http], ipv4_address: 172.29.85.36}
+      sql: {}
+
+  shipment-service:
+    <<: *shipment
+    build: {context: ., args: {SERVICE: shipment-service}}
+    networks:
+      api: {aliases: [api1-http], ipv4_address: 172.29.85.31}
+      sql: {}
+      cache: {}
+  shipment-service-2:
+    <<: *shipment
+    networks:
+      api: {aliases: [api2-http], ipv4_address: 172.29.85.32}
+      sql: {}
+      cache: {}
+
+  outbox-dispatcher:
+    <<: *worker
+    image: logistics-exam-outbox-dispatcher
+    build: ./outbox-dispatcher
     environment:
-      ADMIN_USERNAME: ${ADMIN_USERNAME}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
-      REDIS_URL: redis://:${REDIS_PASSWORD}@tracking-cache:6379/0
-    networks: [edge, cache]
+      <<: *messaging
+      DATABASE_URL: postgresql://shipment_dispatcher:${DISPATCH_DB_PASSWORD:?}@pg-router:5432/shipment_db
+
+  event-worker:
+    <<: *worker
+    image: logistics-exam-event-worker
+    build: ./notification-service
+    environment:
+      <<: *messaging
+      DATABASE_URL: postgresql://notification_worker:${WORKER_DB_PASSWORD:?}@pg-router:5432/notification_db
 
   load:
     image: grafana/k6:1.2.3
@@ -142,17 +217,6 @@ services:
     logging: *logs
     command: ["run", "--quiet", "/load.js"]
     volumes: [./tests/load.js:/load.js:ro]
-    networks: [edge]
-
-  load-shipments:
-    image: grafana/k6:1.2.3
-    profiles: [test]
-    logging: *logs
-    command: ["run", "--quiet", "/tests/load-shipments.js"]
-    volumes: [./tests:/tests:ro]
-    environment:
-      ADMIN_USERNAME: ${ADMIN_USERNAME}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
     networks: [edge]
 
   waf-test:
@@ -179,7 +243,6 @@ services:
     volumes:
       - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./ops/alerts/rules.yml:/etc/prometheus/alerts.yml:ro
-      - ./.exam/targets:/etc/prometheus/targets:ro
       - prom:/prometheus
     networks:
       monitoring: {}
@@ -187,8 +250,8 @@ services:
       pg: {}
       dcs: {}
       mq: {}
-      amqp: {ipv4_address: 172.29.83.11}
       ingest: {}
+      worker_metrics: {}
 
   alertmanager:
     <<: *service
@@ -239,7 +302,15 @@ services:
     image: nginx/nginx-prometheus-exporter:1.4.2
     command: ["--nginx.scrape-uri=http://frontend-service:8081/stub_status"]
     networks:
-      frontend: {ipv4_address: 172.29.87.11}
+      frontend: {ipv4_address: 172.29.88.11}
+      monitoring: {}
+
+  frontend-exporter-2:
+    <<: *service
+    image: nginx/nginx-prometheus-exporter:1.4.2
+    command: ["--nginx.scrape-uri=http://frontend-service-2:8081/stub_status"]
+    networks:
+      frontend: {ipv4_address: 172.29.88.12}
       monitoring: {}
 
   ops-exporter:
@@ -345,26 +416,9 @@ services:
       - ./ops/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
       - buffers:/buffers
 
-  frontend-service:
-    <<: *service
-    build: ./frontend-service
-    environment: *acl
-    networks:
-      frontend: {ipv4_address: 172.29.87.10}
-    read_only: true
-    tmpfs: [/tmp]
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    mem_limit: 64m
-    cpus: 0.5
-    healthcheck:
-      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
-
   waf:
     <<: *service
+    # специальный образ, который сам запускает nginx
     image: openresty/openresty:1.27.1.2-alpine
     volumes:
       - ./waf/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
@@ -380,12 +434,11 @@ services:
   haproxy:
     <<: *service
     build: ./haproxy
-    env_file: .exam/targets/api.env
+    image: logistics-exam-haproxy
     cap_add: [NET_ADMIN]
-    volumes: [./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro]
     networks:
       edge: {}
-      frontend: {ipv4_address: 172.29.87.2}
+      frontend: {ipv4_address: 172.29.88.2}
       api: {ipv4_address: 172.29.85.2, aliases: [identity-router]}
       sql: {ipv4_address: 172.29.82.2, aliases: [pg-router]}
       amqp: {ipv4_address: 172.29.83.2, aliases: [mq-router]}
@@ -398,79 +451,19 @@ services:
       timeout: 4s
       retries: 12
 
-  auth-service:
-    <<: *auth
-    networks:
-      api: {aliases: [auth1-http], ipv4_address: 172.29.85.33}
-      sql: {}
-  auth-service-2:
-    <<: *auth
-    networks:
-      api: {aliases: [auth2-http], ipv4_address: 172.29.85.34}
-      sql: {}
-
-  notification-service:
-    <<: *notification
-    networks:
-      api: {aliases: [notification1-http], ipv4_address: 172.29.85.35}
-      sql: {}
-  notification-service-2:
-    <<: *notification
-    networks:
-      api: {aliases: [notification2-http], ipv4_address: 172.29.85.36}
-      sql: {}
-
-  shipment-service:
-    <<: *shipment
-    networks:
-      api: {aliases: [api1-http], ipv4_address: 172.29.85.31}
-      sql: {ipv4_address: 172.29.82.31}
-      cache: {}
-  shipment-service-2:
-    <<: *shipment
-    networks:
-      api: {aliases: [api2-http], ipv4_address: 172.29.85.32}
-      sql: {ipv4_address: 172.29.82.32}
-      cache: {}
-
   tracking-cache:
     <<: *service
     image: redis:7-alpine
     environment:
       REDISCLI_AUTH: ${REDIS_PASSWORD:?}
     command: ["sh", "-c", 'exec redis-server --save "" --maxmemory 128mb --maxmemory-policy allkeys-lru --requirepass "$$REDISCLI_AUTH"']
-    networks: [cache]
+    networks:
+      cache: {ipv4_address: 172.29.87.10}
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 3s
       retries: 5
-
-  outbox-dispatcher:
-    <<: *service
-    build: ./outbox-dispatcher
-    environment:
-      <<: *messaging
-      DATABASE_URL: postgresql://shipment_dispatcher:${DISPATCH_DB_PASSWORD:?}@pg-router:5432/shipment_db
-    depends_on:
-      <<: *broker-ready
-      migrate: {condition: service_completed_successfully}
-    networks:
-      sql: {ipv4_address: 172.29.82.40}
-      amqp: {ipv4_address: 172.29.83.40}
-
-  event-worker:
-    <<: *service
-    build: ./notification-service
-    environment:
-      <<: *messaging
-      DATABASE_URL: postgresql://notification_worker:${WORKER_DB_PASSWORD:?}@pg-router:5432/notification_db
-    depends_on:
-      <<: *broker-ready
-      migrate: {condition: service_completed_successfully}
-    networks:
-      sql: {ipv4_address: 172.29.82.44}
-      amqp: {ipv4_address: 172.29.83.41}
 
   migrate:
     restart: "on-failure:5"
@@ -524,6 +517,7 @@ services:
 
   patroni1:
     <<: *patroni
+    build: ./patroni
     environment:
       <<: *pg-env
       PATRONI_NAME: patroni1
@@ -600,19 +594,21 @@ services:
       - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
 
 networks:
-  public: {ipam: {config: [{subnet: 172.29.80.0/24}]}}
-  edge: {internal: true, ipam: {config: [{subnet: 172.29.81.0/24}]}}
-  sql: {internal: true, ipam: {config: [{subnet: 172.29.82.0/24}]}}
-  amqp: {internal: true, ipam: {config: [{subnet: 172.29.83.0/24}]}}
+  # Нижняя половина подсети для фиксированных адресов, верхнюю Docker выдаёт автоматически.
+  public: {ipam: {config: [{subnet: 172.29.80.0/24, ip_range: 172.29.80.128/25}]}}
+  edge: {internal: true, ipam: {config: [{subnet: 172.29.81.0/24, ip_range: 172.29.81.128/25}]}}
+  sql: {internal: true, ipam: {config: [{subnet: 172.29.82.0/24, ip_range: 172.29.82.128/25}]}}
+  amqp: {internal: true, ipam: {config: [{subnet: 172.29.83.0/24, ip_range: 172.29.83.128/25}]}}
   monitoring: {internal: true, ipam: {config: [{subnet: 172.29.84.0/24}]}}
   api: {internal: true, ipam: {config: [{subnet: 172.29.85.0/24}]}}
-  ingest: {internal: true, ipam: {config: [{subnet: 172.29.86.0/24}]}}
-  frontend: {internal: true, ipam: {config: [{subnet: 172.29.87.0/24}]}}
+  ingest: {internal: true, ipam: {config: [{subnet: 172.29.86.0/24, ip_range: 172.29.86.128/25}]}}
+  cache: {internal: true, ipam: {config: [{subnet: 172.29.87.0/24, ip_range: 172.29.87.128/25}]}}
+  frontend: {internal: true, ipam: {config: [{subnet: 172.29.88.0/24, ip_range: 172.29.88.128/25}]}}
+  worker_metrics: {internal: true}
   logs: {internal: true}
   dashboards: {internal: true}
   pg: {internal: true}
   dcs: {internal: true}
-  cache: {internal: true}
   mq: {internal: true}
 
 volumes:

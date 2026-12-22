@@ -46,17 +46,20 @@ def targets():
     items = json.loads(result)["data"]["activeTargets"]
     failed = [item["labels"]["instance"] for item in items if item["health"] != "up"]
     if failed:
-        print("Waiting for", ", ".join(failed))
-    return len(items) >= 31 and not failed
+        print(f"Prometheus: {len(items) - len(failed)}/{len(items)}", ", ".join(failed[:5]))
+    return len(items) >= 32 and not failed
 
 
 def frontend_metrics():
     # Доступность экспортёра и успешное чтение статистики Nginx проверяем отдельно.
-    result = subprocess.check_output([
-        "./scripts/compose", "exec", "-T", "prometheus", "wget", "-qO-",
-        "http://frontend-exporter:9113/metrics",
-    ])
-    return b"nginx_up 1" in result.splitlines()
+    for exporter in ("frontend-exporter", "frontend-exporter-2"):
+        result = subprocess.check_output([
+            "./scripts/compose", "exec", "-T", "prometheus", "wget", "-qO-",
+            f"http://{exporter}:9113/metrics",
+        ])
+        if b"nginx_up 1" not in result.splitlines():
+            return False
+    return True
 
 
 wait(lambda: call(3000, "/api/health")["database"] == "ok", "Grafana")

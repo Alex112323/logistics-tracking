@@ -10,8 +10,10 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.security import OAuth2PasswordBearer
 from pydantic import BaseModel, Field, ValidationError
 
+# кто выдал токен и для кого он предназначен
 ISSUER = "logistics-auth"
 AUDIENCE = "logistics-api"
+
 PUBLIC_KEY = load_pem_public_key(Path("/keys/public.pem").read_bytes())
 bearer = OAuth2PasswordBearer(tokenUrl="/auth/token")
 Username = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_.-]{1,64}$")]
@@ -26,7 +28,7 @@ class Identity(BaseModel):
 def unauthorized():
     return HTTPException(401, "Invalid or expired session", headers={"WWW-Authenticate": "Bearer"})
 
-
+# Проверяем подпись JWT и все обязательные поля, а затем превращает содержимое токена в объект Identity
 def verify(token: str = Depends(bearer)) -> Identity:
     try:
         payload = jwt.decode(
@@ -54,7 +56,7 @@ async def check_session(request: Request, token: str, client_id: str | None = No
     if response.status_code != 204:
         raise HTTPException(503, "Auth unavailable")
 
-
+# фабрика функций-проверок для FastAPI
 def require_role(role: str):
     async def authorize(request: Request, user: Identity = Depends(verify), token: str = Depends(bearer)):
         if user.role != role:

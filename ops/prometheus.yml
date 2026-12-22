@@ -9,9 +9,8 @@ alerting:
 
 scrape_configs:
   - job_name: tracking
-    file_sd_configs:
-      - files: [/etc/prometheus/targets/api.json]
-        refresh_interval: 10s
+    static_configs:
+      - targets: ["api1-http:8000", "api2-http:8000"]
   - job_name: auth
     static_configs:
       - targets: ["auth1-http:8000", "auth2-http:8000"]
@@ -26,7 +25,7 @@ scrape_configs:
       - targets: ["proxy-monitor:8404"]
   - job_name: nginx
     static_configs:
-      - targets: ["nginx-exporter:9113", "frontend-exporter:9113", "ops-exporter:9113"]
+      - targets: ["nginx-exporter:9113", "frontend-exporter:9113", "frontend-exporter-2:9113", "ops-exporter:9113"]
   - job_name: linux
     static_configs:
       - targets: ["node-exporter:9100"]

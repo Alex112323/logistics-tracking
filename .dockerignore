@@ -6,3 +6,5 @@
 !*-service/requirements.txt
 !*-service/app/
 !*-service/app/*.py
+**/__pycache__
+**/*.pyc

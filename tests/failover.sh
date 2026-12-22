@@ -3,17 +3,9 @@ set -eu
 dc=./scripts/compose
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-# Смотрим, куда сейчас направляет трафик HAProxy.
-if grep -qF 172.29.85.20 .exam/targets/api.env; then
-  export KUBECONFIG="$PWD/.exam/kubeconfig"
-  scale() { kubectl --context logistics-exam -n tracking scale statefulset/tracking --replicas="$1"; }
-  trap 'scale 2' EXIT
-  scale 1
-else
-  id=$("$dc" ps -q shipment-service-2)
-  trap 'docker start "$id"' EXIT
-  docker stop "$id"
-fi
+# Даже при ошибке теста возвращаем вторую реплику.
+trap '"$dc" up -d --no-deps --no-recreate --wait shipment-service-2' EXIT
+"$dc" stop shipment-service-2
 
 # Даём HAProxy исключить вторую реплику. Все три ответа должны прийти с api1.
 sleep 8

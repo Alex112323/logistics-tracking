@@ -14,19 +14,13 @@ export const options = {
   },
 };
 
-export function recordBackend(response) {
+export default function () {
+  const response = http.get('http://haproxy:8080/');
   const server = response.headers['X-Backend'];
   api1.add(server === 'api1' ? 1 : 0);
   api2.add(server === 'api2' ? 1 : 0);
   check(response, {
-    'known backend': () => ['api1','api2'].includes(server),
-  });
-}
-
-export default function () {
-  const response = http.get('http://haproxy:8080/');
-  recordBackend(response);
-  check(response, {
+    'known backend': () => ['api1', 'api2'].includes(server),
     'hello world': r => r.status === 200 && r.json('message') === 'Hello, world!',
   });
   sleep(0.05);

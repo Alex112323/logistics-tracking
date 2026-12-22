@@ -9,40 +9,40 @@
   },
   "panels": [
     {
-      "id": 1,
+      "id" : 1,
       "title": "Готовность компонентов",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 0,
-        "y": 0,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prom"
-      },
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
       "targets": [
         {
           "expr": "min by(job)(up)",
           "legendFormat": "{{job}}",
-          "refId": "A"
+          "instant": true
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "min": 0
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "Сбой", "color": "red" },
+                "1": { "text": "OK", "color": "green" }
+              }
+            }
+          ]
         }
-      }
+      },
+      "options": { "colorMode": "background", "graphMode": "none" }
     },
     {
       "id": 2,
       "title": "Запросы по репликам",
       "type": "timeseries",
       "gridPos": {
-        "x": 12,
-        "y": 0,
+        "x": 0,
+        "y": 5,
         "w": 12,
         "h": 8
       },
@@ -69,8 +69,8 @@
       "title": "Время ответа p95",
       "type": "timeseries",
       "gridPos": {
-        "x": 0,
-        "y": 8,
+        "x": 12,
+        "y": 5,
         "w": 12,
         "h": 8
       },
@@ -94,39 +94,11 @@
     },
     {
       "id": 4,
-      "title": "Кэш",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 12,
-        "y": 8,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prom"
-      },
-      "targets": [
-        {
-          "expr": "sum by(result)(rate(tracking_cache_total[2m]))",
-          "legendFormat": "{{result}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ops",
-          "min": 0
-        }
-      }
-    },
-    {
-      "id": 5,
       "title": "События",
       "type": "timeseries",
       "gridPos": {
-        "x": 0,
-        "y": 16,
+        "x": 12,
+        "y": 13,
         "w": 12,
         "h": 8
       },
@@ -144,230 +116,6 @@
       "fieldConfig": {
         "defaults": {
           "unit": "ops",
-          "min": 0
-        }
-      }
-    },
-    {
-      "id": 6,
-      "title": "Ошибки HTTP",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 12,
-        "y": 16,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prom"
-      },
-      "targets": [
-        {
-          "expr": "sum by(status)(increase(tracking_requests_total{status=~\"[45]..\"}[5m]))",
-          "legendFormat": "{{status}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        }
-      }
-    },
-    {
-      "id": 7,
-      "title": "WAF · блокировок за две минуты",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 0,
-        "y": 24,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prom"
-      },
-      "targets": [
-        {
-          "expr": "logistics_waf_rejections_2m",
-          "legendFormat": "WAF",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        }
-      }
-    },
-    {
-      "id": 8,
-      "title": "Активные оповещения",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 12,
-        "y": 24,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prom"
-      },
-      "targets": [
-        {
-          "expr": "ALERTS{alertstate=\"firing\"}",
-          "legendFormat": "{{alertname}} {{instance}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        }
-      }
-    },
-    {
-      "id": 9,
-      "title": "Использование CPU · Linux",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 0,
-        "y": 32,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prom"
-      },
-      "targets": [
-        {
-          "expr": "1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[2m]))",
-          "legendFormat": "CPU",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "min": 0
-        }
-      }
-    },
-    {
-      "id": 10,
-      "title": "Подключения к БД",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 12,
-        "y": 32,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prom"
-      },
-      "targets": [
-        {
-          "expr": "pg_stat_database_numbackends{datname=~\"auth_db|shipment_db|notification_db\"}",
-          "legendFormat": "{{datname}} · {{instance}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        }
-      }
-    },
-    {
-      "id": 11,
-      "title": "HAProxy · активные серверы",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 0,
-        "y": 40,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prom"
-      },
-      "targets": [
-        {
-          "expr": "haproxy_server_status{state=\"UP\",proxy=~\"tracking|auth|notifications|web\"}",
-          "legendFormat": "{{server}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        }
-      }
-    },
-    {
-      "id": 12,
-      "title": "Состояние ELK",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 12,
-        "y": 40,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prom"
-      },
-      "targets": [
-        {
-          "expr": "logistics_elk_up",
-          "legendFormat": "{{component}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        }
-      }
-    },
-    {
-      "id": 13,
-      "title": "Запросы к Nginx · интерфейс, WAF и панели",
-      "type": "timeseries",
-      "gridPos": {
-        "x": 0,
-        "y": 48,
-        "w": 24,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prom"
-      },
-      "targets": [
-        {
-          "expr": "rate(nginx_http_requests_total{job=\"nginx\"}[2m])",
-          "legendFormat": "{{instance}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps",
           "min": 0
         }
       }

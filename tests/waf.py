@@ -19,7 +19,7 @@ def expect(method, path, status, rule=None):
     print(method, path, response.status, observed)
     assert (response.status, observed) == (status, rule), body
     if path.startswith("/ui") and not rule:
-        assert response.getheader("X-Backend") == "frontend"
+        assert response.getheader("X-Backend") in {"frontend1", "frontend2"}
         if status == 200:
             mime = response.headers.get_content_type()
             expected = {"/ui/styles.css": "text/css", "/ui/app.js": "application/javascript"}
